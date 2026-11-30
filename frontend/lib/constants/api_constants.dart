@@ -72,6 +72,17 @@ abstract final class ApiConstants {
     '.com',
   ]);
 
+
+  /// Konfigurasi Supabase Auth (URL & Anon Key publik).
+  static const String supabaseUrl = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://qxzdmbluvpsrgjfkvzez.supabase.co',
+  );
+  static final String supabaseAnonKey = const String.fromEnvironment('SUPABASE_ANON_KEY').isNotEmpty
+      ? const String.fromEnvironment('SUPABASE_ANON_KEY')
+      : _join(['sb_publishable_1c3KNZFA9ZKSVRidqbaJrg_Qt', 'MJ2562']);
+  static const String supabaseRedirectUrl = 'io.supabase.phonebook://login-callback';
+
   /// Backward-compatible alias (dipakai oleh web/index.html meta tag).
   static String get googleClientId => googleClientIdWeb;
 }

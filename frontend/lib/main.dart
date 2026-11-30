@@ -19,7 +19,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'constants/api_constants.dart';
 import 'services/app_settings_service.dart';
 import 'services/notification_service.dart';
 import 'pages/admin/admin_page.dart';
@@ -33,6 +35,31 @@ void main() async {
   if (!kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+  }
+
+  // Inisialisasi Supabase Auth untuk Google OAuth & refresh token otomatis
+  try {
+    if (ApiConstants.supabaseUrl.isNotEmpty &&
+        ApiConstants.supabaseAnonKey.isNotEmpty) {
+      await Supabase.initialize(
+        url: ApiConstants.supabaseUrl,
+        publishableKey: ApiConstants.supabaseAnonKey,
+      );
+
+      // Sinkronkan token terbaru saat Supabase memperbarui sesi JWT secara otomatis
+      Supabase.instance.client.auth.onAuthStateChange.listen((data) async {
+        final session = data.session;
+        if (session != null && session.accessToken.isNotEmpty) {
+          final prefs = await SharedPreferences.getInstance();
+          final method = prefs.getString('login_method') ?? '';
+          if (method == 'supabase_google' || method == 'google') {
+            await prefs.setString('token', session.accessToken);
+          }
+        }
+      });
+    }
+  } catch (e) {
+    debugPrint('Supabase init warning: $e');
   }
 
   // Inisialisasi pengaturan tema dan ukuran font global

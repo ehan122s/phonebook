@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' as supa;
 
 import '../constants/api_constants.dart';
 import '../pages/admin/admin_page.dart';
@@ -29,8 +31,16 @@ class GoogleAuthService {
             : null),
   );
 
-  /// Memutuskan sesi akun Google lokal (agar pengguna dapat berganti akun saat login berikutnya)
+  /// Memutuskan sesi akun Google lokal & sesi Supabase Auth (agar pengguna dapat berganti akun saat login berikutnya)
   static Future<void> signOut() async {
+    try {
+      if (_isSupabaseReady) {
+        await supa.Supabase.instance.client.auth.signOut();
+      }
+    } catch (e) {
+      debugPrint('Supabase signOut warning: $e');
+    }
+
     if (_isDesktop) return;
     try {
       await _googleSignIn.signOut();
@@ -38,6 +48,15 @@ class GoogleAuthService {
       // Abaikan jika plugin google_sign_in tidak tersedia pada platform/test ini
     } catch (e) {
       debugPrint('GoogleAuthService signOut error: $e');
+    }
+  }
+
+  static bool get _isSupabaseReady {
+    try {
+      supa.Supabase.instance;
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -80,8 +99,159 @@ class GoogleAuthService {
 
     if (googleProfile == null || !context.mounted) return;
 
-    // Proses pengecekan akun & navigasi ke Dashboard otomatis
+    // Utamakan Full Supabase Auth jika id_token tersedia & Supabase sudah diinisialisasi
+    final idToken = (googleProfile['id_token'] ?? '').toString().trim();
+    if (idToken.isNotEmpty && _isSupabaseReady) {
+      try {
+        final authRes = await supa.Supabase.instance.client.auth.signInWithIdToken(
+          provider: supa.OAuthProvider.google,
+          idToken: idToken,
+        );
+        final session = authRes.session;
+        if (session != null && session.accessToken.isNotEmpty && context.mounted) {
+          final completed = await _completeSupabaseSession(context, session);
+          if (completed) return;
+        }
+      } catch (e) {
+        debugPrint('Supabase signInWithIdToken fallback ke Laravel OAuth: $e');
+      }
+    }
+
+    if (!context.mounted) return;
+    // Fallback ke endpoint Laravel (/api/auth/google)
     await _handleGoogleProfileSelected(context, googleProfile);
+  }
+
+  /// Flow OAuth browser penuh via Supabase Auth (alternatif jika tidak memakai Google Play Services).
+  static Future<void> signInWithSupabaseOAuth(BuildContext context) async {
+    if (!_isSupabaseReady) return;
+
+    StreamSubscription<supa.AuthState>? sub;
+    try {
+      final completer = Completer<supa.Session?>();
+      sub = supa.Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+        if (data.session != null && !completer.isCompleted) {
+          completer.complete(data.session);
+        }
+      });
+
+      await supa.Supabase.instance.client.auth.signInWithOAuth(
+        supa.OAuthProvider.google,
+        redirectTo: kIsWeb ? null : ApiConstants.supabaseRedirectUrl,
+      );
+
+      final session = await completer.future.timeout(
+        const Duration(seconds: 60),
+        onTimeout: () => null,
+      );
+      if (session != null && context.mounted) {
+        await _completeSupabaseSession(context, session);
+      }
+    } catch (e) {
+      debugPrint('Supabase OAuth error: $e');
+    } finally {
+      await sub?.cancel();
+    }
+  }
+
+  /// Menyelesaikan sesi Full Supabase Auth dengan mengambil profil lokal dari Laravel /api/user
+  /// menggunakan Bearer JWT resmi dari Supabase.
+  static Future<bool> _completeSupabaseSession(
+    BuildContext context,
+    supa.Session session,
+  ) async {
+    final jwt = session.accessToken.trim();
+    if (jwt.isEmpty) return false;
+
+    final supaUser = session.user;
+    final meta = supaUser.userMetadata ?? <String, dynamic>{};
+    final email = (supaUser.email ?? '').trim().toLowerCase();
+    if (email.isEmpty) return false;
+
+    String name = (meta['full_name'] ?? meta['name'] ?? email.split('@').first)
+        .toString()
+        .trim();
+    String avatar = (meta['avatar_url'] ?? meta['picture'] ?? '').toString().trim();
+    String role = isAdminAccount(email) ? 'admin' : 'user';
+    String nip = '';
+    String jabatan = '';
+    String wilayah = '';
+    String whatsapp = '';
+
+    try {
+      final res = await http
+          .get(
+            Uri.parse('$baseUrl/api/user'),
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $jwt',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body);
+        final data = (body is Map<String, dynamic> && body['data'] is Map<String, dynamic>)
+            ? body['data'] as Map<String, dynamic>
+            : (body is Map<String, dynamic> ? body : <String, dynamic>{});
+
+        name = (data['name'] ?? name).toString();
+        role = (data['role'] ?? role).toString();
+        nip = (data['nip'] ?? '').toString();
+        jabatan = (data['jabatan'] ?? '').toString();
+        wilayah = (data['wilayah'] ?? '').toString();
+        whatsapp = (data['whatsapp_number'] ?? '').toString();
+        avatar = (data['avatar'] ?? avatar).toString();
+      } else if (res.statusCode == 403) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Akun Anda dinonaktifkan oleh administrator.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return true;
+      } else {
+        return false;
+      }
+    } catch (e) {
+      debugPrint('Supabase session /api/user sync error: $e');
+      return false;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await _persistSession(
+      prefs: prefs,
+      token: jwt,
+      name: name,
+      email: email,
+      role: role,
+      nip: nip,
+      jabatan: jabatan,
+      wilayah: wilayah,
+      whatsapp: whatsapp,
+      avatar: avatar,
+    );
+    await prefs.setString('login_method', 'supabase_google');
+
+    final isAdmin = isAdminAccount(email) || role.toLowerCase() == 'admin';
+    if (!context.mounted) return true;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Login berhasil via Supabase Auth! Selamat datang, $name.'),
+        backgroundColor: const Color(0xFF2E7D32),
+      ),
+    );
+
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => isAdmin ? const AdminPage() : const HomePage(),
+      ),
+      (route) => false,
+    );
+    return true;
   }
 
   /// Memanggil Google Sign-In API asli (google_sign_in package).

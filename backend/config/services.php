@@ -76,6 +76,7 @@ return [
         'url' => env('SUPABASE_URL'),
         'service_role_key' => env('SUPABASE_SERVICE_ROLE_KEY'),
         'anon_key' => env('SUPABASE_ANON_KEY'),
+        'jwt_secret' => env('SUPABASE_JWT_SECRET'),
         'storage_bucket' => env('SUPABASE_STORAGE_BUCKET', 'reports'),
         'storage_public' => filter_var(env('SUPABASE_STORAGE_PUBLIC', false), FILTER_VALIDATE_BOOLEAN),
         'signed_url_expires' => (int) env('SUPABASE_SIGNED_URL_EXPIRES', 300),

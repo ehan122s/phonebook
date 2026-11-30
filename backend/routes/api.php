@@ -44,7 +44,7 @@ Route::delete('/report-templates/{id}', [ReportTemplateController::class, 'destr
 |--------------------------------------------------------------------------
 */
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware('auth.api')->group(function () {
 
     Route::get('/reports', [ReportController::class, 'index']);
     Route::post('/reports', [ReportController::class, 'store']);
@@ -93,7 +93,7 @@ Route::post('/materials/{id}/public', [MaterialController::class, 'update']);
 Route::put('/materials/{id}/public', [MaterialController::class, 'update']);
 Route::delete('/materials/{id}/public', [MaterialController::class, 'destroy']);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware('auth.api')->group(function () {
     Route::post('/materials', [MaterialController::class, 'store']);
     Route::post('/materials/{id}', [MaterialController::class, 'update']);
     Route::put('/materials/{id}', [MaterialController::class, 'update']);
@@ -108,7 +108,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
 Route::post('/whatsapp/send-reminder', [ScheduleController::class, 'directSend']);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware('auth.api')->group(function () {
     Route::get('/schedules', [ScheduleController::class, 'index']);
     Route::get('/schedules/{id}', [ScheduleController::class, 'show']);
     Route::post('/schedules', [ScheduleController::class, 'store']);
@@ -124,7 +124,7 @@ Route::middleware('auth:sanctum')->group(function () {
 |--------------------------------------------------------------------------
 */
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware('auth.api')->group(function () {
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::post('/notifications', [NotificationController::class, 'store']);
     Route::patch('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
@@ -173,7 +173,7 @@ Route::post('/discord/send-update-panel', function () {
 | Users (Manajemen Pengguna - Database User)
 |--------------------------------------------------------------------------
 */
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware('auth.api')->group(function () {
     Route::get('/users', [UserController::class, 'index']);
     Route::post('/users', [UserController::class, 'store']);
     Route::put('/users/{id}', [UserController::class, 'update']);
@@ -194,7 +194,7 @@ Route::post('/google-check', [AuthController::class, 'googleCheck']);
 Route::post('/google-register', [AuthController::class, 'googleRegister']);
 Route::post('/google-login', [AuthController::class, 'googleLogin']);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware('auth.api')->group(function () {
     Route::get('/user', [AuthController::class, 'user']);
     Route::post('/user/profile', [AuthController::class, 'updateProfile']);
     Route::post('/user/change-password', [AuthController::class, 'changePassword']);
@@ -206,6 +206,6 @@ Route::middleware('auth:sanctum')->group(function () {
 | AI Agent (Groq API Assistant)
 |--------------------------------------------------------------------------
 */
-Route::middleware(['auth:sanctum', 'throttle:20,1'])->group(function () {
+Route::middleware(['auth.api', 'throttle:20,1'])->group(function () {
     Route::post('/ai/chat', [AiAgentController::class, 'chat']);
 });
