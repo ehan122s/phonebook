@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/app_update_service.dart';
+import '../kth/kth_page.dart';
 import '../laporan/laporan.dart';
 import '../login/login.dart';
 import '../materi/materi.dart';
@@ -55,6 +56,7 @@ class _AdminPageState extends State<AdminPage> {
   /// 3 = Laporan Kegiatan (LaporanPage)
   /// 4 = Monitoring Aktivitas Pengguna
   /// 5 = Materi Penyuluhan (MateriPage)
+  /// 6 = Data KTH
   int _selectedMenu = 0;
 
   String _adminName = 'Administrator';
@@ -514,6 +516,7 @@ class _AdminPageState extends State<AdminPage> {
     3 => 'Laporan Kegiatan',
     4 => 'Monitoring Aktivitas Pengguna',
     5 => 'Materi Penyuluhan',
+    6 => 'Kelompok Tani Hutan (KTH)',
     _ => 'Panel Admin',
   };
 
@@ -611,6 +614,7 @@ class _AdminPageState extends State<AdminPage> {
         onUpdateReportStatus: _updateReportStatus,
       ),
       5 => const MateriPage(hasBottomNav: false),
+      6 => const KthPage(isEmbedded: true),
       _ => const SizedBox.shrink(),
     };
   }

@@ -40,6 +40,7 @@ class AdminSidebar extends StatelessWidget {
         badge: null,
       ),
       (icon: Icons.menu_book_rounded, label: 'Materi Penyuluhan', badge: null),
+      (icon: Icons.groups_rounded, label: 'Data KTH', badge: null),
     ];
 
     return Container(

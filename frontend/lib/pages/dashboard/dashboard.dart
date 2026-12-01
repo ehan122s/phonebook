@@ -16,6 +16,7 @@ import '../../services/notification_service.dart';
 import '../../services/offline_database.dart';
 import '../../widgets/location_dashboard_widget.dart';
 import '../jadwal/jadwal.dart';
+import '../kth/kth_page.dart';
 import '../laporan/laporan.dart';
 import '../notifikasi/notifikasi_page.dart';
 import 'kategori.dart';
@@ -373,42 +374,77 @@ class _DashboardPageState extends State<DashboardPage> {
                         isDark: isDark,
                       ),
                       const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _MainMenuCard(
-                              icon: Icons.description_rounded,
-                              title: 'Laporan',
-                              subtitle: 'Buat laporan kegiatan',
-                              primaryColor: DashboardPage.kPrimary,
-                              bgColor: isDark
-                                  ? const Color(0xFF1E2D24)
-                                  : DashboardPage.kLightGreen,
-                              accentColor: DashboardPage.kSecondary.withValues(
-                                alpha: 0.15,
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final columnCount = constraints.maxWidth < 360
+                              ? 1
+                              : constraints.maxWidth < 700
+                              ? 2
+                              : 3;
+                          final spacing = 14.0;
+                          final cardWidth =
+                              (constraints.maxWidth -
+                                  spacing * (columnCount - 1)) /
+                              columnCount;
+                          return Wrap(
+                            spacing: spacing,
+                            runSpacing: spacing,
+                            children: [
+                              SizedBox(
+                                width: cardWidth,
+                                child: _MainMenuCard(
+                                  icon: Icons.description_rounded,
+                                  title: 'Laporan',
+                                  subtitle: 'Buat laporan kegiatan',
+                                  primaryColor: DashboardPage.kPrimary,
+                                  bgColor: isDark
+                                      ? const Color(0xFF1E2D24)
+                                      : DashboardPage.kLightGreen,
+                                  accentColor: DashboardPage.kSecondary
+                                      .withValues(alpha: 0.15),
+                                  isPrimaryVariant: true,
+                                  onTap: () => widget.onNavigate?.call(1),
+                                ),
                               ),
-                              isPrimaryVariant: true,
-                              onTap: () => widget.onNavigate?.call(1),
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: _MainMenuCard(
-                              icon: Icons.calendar_month_rounded,
-                              title: 'Jadwal',
-                              subtitle: 'Lihat jadwal kegiatan',
-                              primaryColor: DashboardPage.kPrimary,
-                              bgColor: isDark
-                                  ? const Color(0xFF1A2820)
-                                  : DashboardPage.kSoftGreen,
-                              accentColor: DashboardPage.kPrimary.withValues(
-                                alpha: 0.10,
+                              SizedBox(
+                                width: cardWidth,
+                                child: _MainMenuCard(
+                                  icon: Icons.calendar_month_rounded,
+                                  title: 'Jadwal',
+                                  subtitle: 'Lihat jadwal kegiatan',
+                                  primaryColor: DashboardPage.kPrimary,
+                                  bgColor: isDark
+                                      ? const Color(0xFF1A2820)
+                                      : DashboardPage.kSoftGreen,
+                                  accentColor: DashboardPage.kPrimary
+                                      .withValues(alpha: 0.10),
+                                  isPrimaryVariant: false,
+                                  onTap: () => widget.onNavigate?.call(2),
+                                ),
                               ),
-                              isPrimaryVariant: false,
-                              onTap: () => widget.onNavigate?.call(2),
-                            ),
-                          ),
-                        ],
+                              SizedBox(
+                                width: cardWidth,
+                                child: _MainMenuCard(
+                                  icon: Icons.groups_rounded,
+                                  title: 'KTH',
+                                  subtitle: 'Kelompok Tani Hutan',
+                                  primaryColor: DashboardPage.kPrimary,
+                                  bgColor: isDark
+                                      ? const Color(0xFF1E2D24)
+                                      : DashboardPage.kLightGreen,
+                                  accentColor: DashboardPage.kSecondary
+                                      .withValues(alpha: 0.15),
+                                  isPrimaryVariant: true,
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const KthPage(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
 
                       const SizedBox(height: 26),
