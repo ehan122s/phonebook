@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../constants/api_constants.dart';
 import '../constants/laporan_constants.dart';
 import 'device_file_storage_service.dart';
+import 'image_compression_service.dart';
 import 'monitoring_calculator.dart';
 import 'offline_database.dart';
 
@@ -419,14 +420,25 @@ class LaporanService {
     String? address,
     void Function(double progress)? onProgress,
   }) async {
+    var uploadBytes = photoBytes;
+    var cleanFilename = filename.isNotEmpty
+        ? filename
+        : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    if (photoBytes.length > 450 * 1024) {
+      final compressed = await ImageCompressionService.compressReportPhoto(
+        Uint8List.fromList(photoBytes),
+      );
+      uploadBytes = compressed.bytes;
+      cleanFilename = ImageCompressionService.filenameForResult(
+        cleanFilename,
+        isJpeg: compressed.isJpeg,
+      );
+    }
+
     final uri = Uri.parse('$baseUrl/api/reports/$reportId/photos');
     final request = http.MultipartRequest('POST', uri);
     request.headers['Accept'] = 'application/json';
     request.headers['Authorization'] = 'Bearer $token';
-
-    final cleanFilename = filename.isNotEmpty
-        ? filename
-        : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
     final lower = cleanFilename.toLowerCase();
     final mimeType = lower.endsWith('.png')
@@ -440,7 +452,7 @@ class LaporanService {
     request.files.add(
       http.MultipartFile.fromBytes(
         'photo',
-        photoBytes,
+        uploadBytes,
         filename: cleanFilename,
         contentType: mimeType,
       ),

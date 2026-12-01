@@ -12,6 +12,7 @@ import '../../constants/api_constants.dart';
 import '../../constants/laporan_constants.dart';
 import '../../services/connectivity_service.dart';
 import '../../services/device_file_storage_service.dart';
+import '../../services/image_compression_service.dart';
 import '../../services/laporan_service.dart';
 import '../../services/location_service.dart';
 import '../../services/monitoring_calculator.dart';
@@ -539,7 +540,7 @@ Future<void> showReportForm(
     });
   }
 
-  XFile? pickedPhotoFile;
+  String? pickedPhotoFilename;
   Uint8List? pickedPhotoBytes;
   Uint8List? pickedDocBytes;
   String? pickedDocName;
@@ -866,6 +867,7 @@ Future<void> showReportForm(
                 picked = await picker.pickImage(
                   source: ImageSource.gallery,
                   imageQuality: 85,
+                  maxWidth: 1600,
                 );
               } else {
                 try {
@@ -879,6 +881,7 @@ Future<void> showReportForm(
                     picked = await picker.pickImage(
                       source: ImageSource.gallery,
                       imageQuality: 85,
+                      maxWidth: 1600,
                     );
                   } else {
                     rethrow;
@@ -927,14 +930,25 @@ Future<void> showReportForm(
                     ? reverseGeocodedAddress
                     : gpsData?.fullAddress,
               );
+              final compressedPhoto =
+                  await ImageCompressionService.compressReportPhoto(
+                    stampedBytes,
+                  );
+              final photoFilename =
+                  ImageCompressionService.filenameForResult(
+                    selectedPhoto.name,
+                    isJpeg: compressedPhoto.isJpeg,
+                  );
 
               if (!sheetContext.mounted) return;
               setModalState(() {
-                pickedPhotoFile = picked;
-                pickedPhotoBytes = stampedBytes;
+                pickedPhotoFilename = photoFilename;
+                pickedPhotoBytes = compressedPhoto.bytes;
                 isProcessingPhoto = false;
                 inlineStatusMessage =
-                    'Foto dokumentasi "${selectedPhoto.name}" berhasil dilampirkan. Silakan simpan atau selesaikan laporan di bawah.';
+                    'Foto dokumentasi "${selectedPhoto.name}" berhasil dilampirkan '
+                    '(ukuran ${compressedPhoto.formattedSize}). '
+                    'Silakan simpan atau selesaikan laporan di bawah.';
                 inlineStatusIsError = false;
               });
               scrollFormToBottom();
@@ -1869,7 +1883,8 @@ Future<void> showReportForm(
                                                   children: [
                                                     Expanded(
                                                       child: Text(
-                                                        pickedPhotoFile?.name ?? 'Foto_Lokasi_Kegiatan.jpg',
+                                                        pickedPhotoFilename ??
+                                                            'Foto_Lokasi_Kegiatan.jpg',
                                                         maxLines: 1,
                                                         overflow: TextOverflow
                                                             .ellipsis,
@@ -1902,7 +1917,7 @@ Future<void> showReportForm(
                                                         setModalState(() {
                                                           pickedPhotoBytes =
                                                               null;
-                                                          pickedPhotoFile =
+                                                          pickedPhotoFilename =
                                                               null;
                                                         });
                                                       },
@@ -2518,8 +2533,7 @@ Future<void> showReportForm(
                                                                       photoBytes:
                                                                           pickedPhotoBytes!,
                                                                       filename:
-                                                                          pickedPhotoFile
-                                                                              ?.name ??
+                                                                          pickedPhotoFilename ??
                                                                           'foto_laporan.jpg',
                                                                       latitude:
                                                                           double.tryParse(
@@ -2780,7 +2794,7 @@ Future<void> showReportForm(
                                                 closeOnSuccess: true,
                                                 photoBytes: pickedPhotoBytes,
                                                 photoFilename:
-                                                    pickedPhotoFile?.name,
+                                                    pickedPhotoFilename,
                                                 existingPhotoUrl:
                                                     existingPhotoUrl,
                                                 documentBytes: pickedDocBytes,
@@ -2985,7 +2999,7 @@ Future<void> showReportForm(
                                               closeOnSuccess: true,
                                               photoBytes: pickedPhotoBytes,
                                               photoFilename:
-                                                  pickedPhotoFile?.name,
+                                                  pickedPhotoFilename,
                                               existingPhotoUrl:
                                                   existingPhotoUrl,
                                               documentBytes: pickedDocBytes,
