@@ -33,6 +33,7 @@ class MateriPage extends StatefulWidget {
 
 class _MateriPageState extends State<MateriPage> {
   static const String _storageKey = 'phonebook_shared_materials_v2';
+  static const String _storageOwnerKey = 'phonebook_materials_owner_v2';
   static const Set<String> _legacyDummyMaterialIds = {
     'MAT-001',
     'MAT-002',
@@ -44,6 +45,7 @@ class _MateriPageState extends State<MateriPage> {
   List<Map<String, dynamic>> _materials = [];
   final Set<String> _downloadingIds = {};
   bool _isLoading = true;
+  bool _isFetching = false;
   String? _errorMessage;
   bool _didOpenInitialMaterial = false;
   String _searchQuery = '';
@@ -71,21 +73,96 @@ class _MateriPageState extends State<MateriPage> {
         uploader == 'andi wijaya, s.hut.';
   }
 
+  static bool _isValidAuthToken(String? token) {
+    if (token == null) return false;
+    final trimmed = token.trim();
+    return trimmed.isNotEmpty &&
+        !trimmed.startsWith('offline_') &&
+        !trimmed.startsWith('google_session_') &&
+        !trimmed.startsWith('google_reg_');
+  }
+
+  String _buildOwnerScopeKey(String userId, String email) {
+    if (userId.trim().isNotEmpty) {
+      return 'uid_${userId.trim()}';
+    }
+    if (email.trim().isNotEmpty) {
+      return 'email_${email.trim().toLowerCase()}';
+    }
+    return 'guest';
+  }
+
   @override
   void initState() {
     super.initState();
     _loadUserAndMaterials();
   }
 
+  Future<void> _syncCurrentUserIdIfMissing(SharedPreferences prefs) async {
+    final token = prefs.getString('token');
+    if (!_isValidAuthToken(token)) return;
+    if ((prefs.getString('user_id') ?? '').trim().isNotEmpty) return;
+
+    try {
+      final res = await http
+          .get(
+            Uri.parse('${ApiConstants.baseUrl}/api/user'),
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': 'Bearer ${token!.trim()}',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        final userData = (decoded is Map<String, dynamic> &&
+                decoded['data'] is Map<String, dynamic>)
+            ? decoded['data'] as Map<String, dynamic>
+            : (decoded is Map<String, dynamic> ? decoded : <String, dynamic>{});
+        final resolvedId = (userData['id'] ?? '').toString().trim();
+        final resolvedName = (userData['name'] ?? '').toString().trim();
+        final resolvedRole =
+            (userData['role'] ?? '').toString().trim().toLowerCase();
+        final resolvedEmail =
+            (userData['email'] ?? '').toString().trim().toLowerCase();
+
+        if (resolvedId.isNotEmpty) {
+          await prefs.setString('user_id', resolvedId);
+        }
+        if (resolvedName.isNotEmpty) {
+          await prefs.setString('name', resolvedName);
+        }
+        if (resolvedRole.isNotEmpty) {
+          await prefs.setString('role', resolvedRole);
+        }
+        if (resolvedEmail.isNotEmpty) {
+          await prefs.setString('email', resolvedEmail);
+        }
+
+        if (mounted) {
+          setState(() {
+            if (resolvedId.isNotEmpty) _currentUserId = resolvedId;
+            if (resolvedName.isNotEmpty) _currentUserName = resolvedName;
+            if (resolvedRole.isNotEmpty) _currentUserRole = resolvedRole;
+            if (resolvedEmail.isNotEmpty) _currentUserEmail = resolvedEmail;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Sync current user id warning: $e');
+    }
+  }
+
   Future<void> _loadUserAndMaterials() async {
     final prefs = await SharedPreferences.getInstance();
 
-    final userId = (prefs.getString('user_id') ?? '').trim();
-    final name = prefs.getString('profil_nama') ??
+    var userId = (prefs.getString('user_id') ?? '').trim();
+    var name = prefs.getString('profil_nama') ??
         prefs.getString('name') ??
         'Penyuluh Kehutanan';
-    final role = (prefs.getString('role') ?? 'user').toLowerCase();
-    final email = prefs.getString('email') ?? '';
+    var role = (prefs.getString('role') ?? 'user').toLowerCase();
+    var email = prefs.getString('email') ?? '';
 
     if (mounted) {
       setState(() {
@@ -93,40 +170,60 @@ class _MateriPageState extends State<MateriPage> {
         _currentUserName = name;
         _currentUserRole = role;
         _currentUserEmail = email;
-        if (_materials.isEmpty) {
-          _isLoading = true;
-        }
         _errorMessage = null;
       });
     }
 
-    // 1. Muat dari Local Storage (SharedPreferences) & bersihkan sisa data dummy lama
-    final rawStored = prefs.getString(_storageKey);
-    List<Map<String, dynamic>> loadedList = [];
+    if (userId.isEmpty) {
+      await _syncCurrentUserIdIfMissing(prefs);
+      userId = (prefs.getString('user_id') ?? '').trim();
+      email = prefs.getString('email') ?? email;
+    }
 
-    if (rawStored != null && rawStored.isNotEmpty) {
-      try {
-        final List<dynamic> decoded = jsonDecode(rawStored);
-        loadedList = decoded
-            .map((e) => Map<String, dynamic>.from(e))
-            .where((m) => !_isDummyMaterial(m))
-            .toList();
-        await prefs.setString(_storageKey, jsonEncode(loadedList));
-      } catch (e) {
-        debugPrint('Error decoding cached materials: $e');
+    final currentScope = _buildOwnerScopeKey(userId, email);
+    final previousScope = prefs.getString(_storageOwnerKey) ?? '';
+    final bool accountChanged =
+        previousScope.isNotEmpty && previousScope != currentScope;
+
+    if (accountChanged) {
+      await prefs.remove(_storageKey);
+      if (mounted) {
+        setState(() {
+          _materials = [];
+          _isLoading = true;
+        });
+      }
+    }
+    await prefs.setString(_storageOwnerKey, currentScope);
+
+    // 1. Muat cache lokal hanya jika milik akun aktif yang sama (untuk tampilan cepat saat offline)
+    List<Map<String, dynamic>> loadedList = [];
+    if (!accountChanged) {
+      final rawStored = prefs.getString(_storageKey);
+      if (rawStored != null && rawStored.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(rawStored);
+          loadedList = decoded
+              .map((e) => Map<String, dynamic>.from(e))
+              .where((m) =>
+                  !_isDummyMaterial(m) &&
+                  !(m['id'] ?? '').toString().startsWith('MAT-'))
+              .toList();
+        } catch (e) {
+          debugPrint('Error decoding cached materials: $e');
+          await prefs.remove(_storageKey);
+        }
       }
     }
 
     if (mounted) {
       setState(() {
         _materials = loadedList;
-        if (loadedList.isNotEmpty) {
-          _isLoading = false;
-        }
+        _isLoading = loadedList.isEmpty;
       });
     }
 
-    // 2. Fetch live data dari server backend
+    // 2. Fetch live data dari server backend sebagai sumber kebenaran tunggal
     await _fetchLiveMaterialsFromServer(prefs);
 
     if (mounted) {
@@ -176,174 +273,208 @@ class _MateriPageState extends State<MateriPage> {
     }
   }
 
-  String _extractServerError(http.Response response) {
+  String _extractServerError(http.Response response, {String? fallback}) {
     try {
       final decoded = jsonDecode(response.body);
-      if (decoded is Map &&
-          decoded['message'] != null &&
-          decoded['message'].toString().trim().isNotEmpty) {
-        return decoded['message'].toString();
+      if (decoded is Map) {
+        if (decoded['errors'] is Map) {
+          final errorsMap = decoded['errors'] as Map;
+          for (final entry in errorsMap.values) {
+            if (entry is List && entry.isNotEmpty) {
+              return entry.first.toString();
+            }
+          }
+        }
+        if (decoded['message'] != null &&
+            decoded['message'].toString().trim().isNotEmpty) {
+          return decoded['message'].toString();
+        }
       }
     } catch (_) {}
     if (response.statusCode == 401) {
       return 'Sesi login Anda telah berakhir. Silakan login kembali.';
     }
     if (response.statusCode == 403) {
-      return 'Anda tidak memiliki hak akses untuk memuat materi.';
+      return 'Anda tidak memiliki hak akses untuk tindakan ini.';
     }
-    return 'Gagal memuat materi dari server (HTTP ${response.statusCode}).';
+    if (response.statusCode == 413) {
+      return 'Ukuran file terlalu besar dan ditolak oleh server. Gunakan file lebih kecil atau tautan Google Drive.';
+    }
+    if (response.statusCode == 422) {
+      return 'Data materi tidak valid. Periksa kembali isian formulir dan format file.';
+    }
+    if (response.statusCode >= 500) {
+      return 'Terjadi gangguan pada server (HTTP ${response.statusCode}). Silakan coba lagi.';
+    }
+    return fallback ??
+        'Gagal memproses permintaan server (HTTP ${response.statusCode}).';
   }
 
-  Future<void> _fetchLiveMaterialsFromServer(SharedPreferences prefs) async {
-    final token = prefs.getString('token') ?? '';
-    final headers = <String, String>{'Accept': 'application/json'};
-    if (token.isNotEmpty &&
-        !token.startsWith('offline_') &&
-        !token.startsWith('google_session_')) {
-      headers['Authorization'] = 'Bearer $token';
-    }
+  Future<String?> _fetchLiveMaterialsFromServer(SharedPreferences prefs) async {
+    if (_isFetching) return null;
+    _isFetching = true;
 
-    http.Response? response;
-
-    for (int attempt = 1; attempt <= 3; attempt++) {
-      try {
-        response = await http
-            .get(Uri.parse(ApiConstants.materialsUrl), headers: headers)
-            .timeout(const Duration(seconds: 30));
-        break;
-      } on TimeoutException catch (e) {
-        debugPrint('Fetch materials timeout (attempt $attempt): $e');
-        if (attempt < 3) {
-          await Future.delayed(Duration(milliseconds: 600 * attempt));
-          continue;
-        }
-        if (_materials.isEmpty && mounted) {
-          setState(() {
-            _errorMessage =
-                'Koneksi ke server memakan waktu terlalu lama. Pastikan internet stabil lalu ketuk Coba Lagi.';
-          });
-          return;
-        }
-      } on SocketException catch (e) {
-        debugPrint('Fetch materials socket error: $e');
-        if (_materials.isEmpty && mounted) {
-          setState(() {
-            _errorMessage =
-                'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.';
-          });
-        }
-        return;
-      } on http.ClientException catch (e) {
-        debugPrint('Fetch materials client error: $e');
-        if (_materials.isEmpty && mounted) {
-          setState(() {
-            _errorMessage =
-                'Koneksi ke server terganggu. Periksa jaringan Anda lalu coba lagi.';
-          });
-        }
-        return;
-      } catch (e) {
-        debugPrint('Fetch materials unexpected error: $e');
-        if (_materials.isEmpty && mounted) {
-          setState(() {
-            _errorMessage = 'Terjadi kendala saat memuat materi. Coba lagi.';
-          });
-        }
-        return;
+    try {
+      final token = prefs.getString('token');
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        'Cache-Control': 'no-cache',
+      };
+      if (_isValidAuthToken(token)) {
+        headers['Authorization'] = 'Bearer ${token!.trim()}';
       }
-    }
 
-    if (response == null) return;
+      http.Response? response;
+      String? networkError;
 
-    if (response.statusCode == 200) {
-      try {
-        final data = jsonDecode(response.body);
-        if (data['success'] == true && data['data'] != null) {
-          final List<dynamic> serverList = data['data'];
-          final List<Map<String, dynamic>> merged = [];
-
-          for (final item in serverList) {
-            final mapItem = Map<String, dynamic>.from(item);
-            if (_isDummyMaterial(mapItem)) continue;
-
-            final userObj = mapItem['user'] as Map<String, dynamic>?;
-            final uploaderName = (mapItem['uploader_name'] ??
-                    mapItem['uploader'] ??
-                    userObj?['name'] ??
-                    'Penyuluh Kehutanan')
-                .toString();
-            final uploaderRole = (mapItem['uploader_role'] ??
-                    userObj?['role'] ??
-                    'user')
-                .toString();
-            final rawFilePath = (mapItem['file_path'] ?? '').toString();
-            final rawDriveUrl = (mapItem['drive_url'] ?? '').toString();
-
-            final existingLocal =
-                _materials.cast<Map<String, dynamic>?>().firstWhere(
-                      (m) =>
-                          m != null &&
-                          (m['id']?.toString() == mapItem['id']?.toString() ||
-                              m['title']?.toString().toLowerCase() ==
-                                  (mapItem['title'] ?? '')
-                                      .toString()
-                                      .toLowerCase()),
-                      orElse: () => null,
-                    );
-
-            merged.add({
-              'id': mapItem['id']?.toString() ??
-                  'MAT-${DateTime.now().millisecondsSinceEpoch}',
-              'user_id': (mapItem['user_id'] ?? userObj?['id'] ?? '').toString(),
-              'title': mapItem['title'] ?? 'Materi Kehutanan',
-              'type': (mapItem['file_type'] ?? 'PDF').toString().toUpperCase(),
-              'category': mapItem['category_name'] ??
-                  mapItem['category']?['name'] ??
-                  'Penyuluhan',
-              'description': mapItem['description'] ?? '',
-              'uploader_name': uploaderName,
-              'uploader_role': uploaderRole,
-              'file_name': mapItem['file_name'] ?? 'Dokumen_Materi.pdf',
-              'file_size': existingLocal?['file_size'] ?? '',
-              'file_path': rawFilePath,
-              'drive_url': rawDriveUrl.isNotEmpty ? rawDriveUrl : rawFilePath,
-              'file_data_uri': existingLocal?['file_data_uri'] ?? '',
-              'uploaded_at': _formatServerDate(mapItem['created_at']),
-            });
+      for (int attempt = 1; attempt <= 3; attempt++) {
+        try {
+          response = await http
+              .get(Uri.parse(ApiConstants.materialsUrl), headers: headers)
+              .timeout(const Duration(seconds: 30));
+          networkError = null;
+          break;
+        } on TimeoutException catch (e) {
+          debugPrint('Fetch materials timeout (attempt $attempt): $e');
+          if (attempt < 3) {
+            await Future.delayed(Duration(milliseconds: 600 * attempt));
+            continue;
           }
+          networkError =
+              'Koneksi ke server memakan waktu terlalu lama. Pastikan internet stabil lalu ketuk Coba Lagi.';
+        } on SocketException catch (e) {
+          debugPrint('Fetch materials socket error: $e');
+          networkError =
+              'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.';
+          break;
+        } on http.ClientException catch (e) {
+          debugPrint('Fetch materials client error: $e');
+          networkError =
+              'Koneksi ke server terganggu. Periksa jaringan Anda lalu coba lagi.';
+          break;
+        } catch (e) {
+          debugPrint('Fetch materials unexpected error: $e');
+          networkError = 'Terjadi kendala saat memuat materi. Coba lagi.';
+          break;
+        }
+      }
 
-          for (final local in _materials) {
-            if (_isDummyMaterial(local)) continue;
-            final exists = merged.any((m) =>
-                m['title'].toString().toLowerCase() ==
-                local['title'].toString().toLowerCase());
-            if (!exists) merged.add(local);
+      if (response == null) {
+        if (_materials.isEmpty && mounted && networkError != null) {
+          setState(() {
+            _errorMessage = networkError;
+          });
+        }
+        return networkError;
+      }
+
+      if (response.statusCode == 200) {
+        try {
+          final data = jsonDecode(response.body);
+          if (data is Map && data['success'] == true && data['data'] is List) {
+            final List<dynamic> serverList = data['data'] as List<dynamic>;
+            final List<Map<String, dynamic>> synced = [];
+            final Set<String> seenIds = {};
+
+            for (final item in serverList) {
+              if (item is! Map) continue;
+              final mapItem = Map<String, dynamic>.from(item);
+              if (_isDummyMaterial(mapItem)) continue;
+
+              final id = (mapItem['id'] ?? '').toString().trim();
+              if (id.isEmpty || seenIds.contains(id)) continue;
+              seenIds.add(id);
+
+              final userObj = mapItem['user'] is Map
+                  ? Map<String, dynamic>.from(mapItem['user'] as Map)
+                  : null;
+              final categoryObj = mapItem['category'] is Map
+                  ? Map<String, dynamic>.from(mapItem['category'] as Map)
+                  : null;
+
+              final uploaderName = (mapItem['uploader_name'] ??
+                      mapItem['uploader'] ??
+                      userObj?['name'] ??
+                      'Penyuluh Kehutanan')
+                  .toString();
+              final uploaderRole = (mapItem['uploader_role'] ??
+                      userObj?['role'] ??
+                      'user')
+                  .toString();
+              final rawFilePath = (mapItem['file_path'] ?? '').toString();
+              final rawDriveUrl = (mapItem['drive_url'] ?? '').toString();
+              final rawDownloadUrl =
+                  (mapItem['download_url'] ?? '').toString();
+
+              synced.add({
+                'id': id,
+                'user_id':
+                    (mapItem['user_id'] ?? userObj?['id'] ?? '').toString(),
+                'title': mapItem['title'] ?? 'Materi Kehutanan',
+                'type': (mapItem['file_type'] ?? 'PDF').toString().toUpperCase(),
+                'category': mapItem['category_name'] ??
+                    categoryObj?['name'] ??
+                    'Penyuluhan',
+                'description': mapItem['description'] ?? '',
+                'uploader_name': uploaderName,
+                'uploader_role': uploaderRole,
+                'file_name': mapItem['file_name'] ?? 'Dokumen_Materi.pdf',
+                'file_size': (mapItem['file_size'] ?? '').toString(),
+                'file_path': rawFilePath,
+                'drive_url': rawDriveUrl.isNotEmpty ? rawDriveUrl : rawFilePath,
+                'download_url': rawDownloadUrl,
+                'uploaded_at': _formatServerDate(mapItem['created_at']),
+              });
+            }
+
+            if (mounted) {
+              setState(() {
+                _materials = synced;
+                _errorMessage = null;
+              });
+            }
+            final scope =
+                _buildOwnerScopeKey(_currentUserId, _currentUserEmail);
+            await prefs.setString(_storageOwnerKey, scope);
+            await prefs.setString(_storageKey, jsonEncode(synced));
+            return null;
           }
-
-          if (mounted) {
+          const parseErr = 'Format data materi dari server tidak valid.';
+          if (_materials.isEmpty && mounted) {
             setState(() {
-              _materials = merged;
-              _errorMessage = null;
+              _errorMessage = parseErr;
             });
           }
-          await prefs.setString(_storageKey, jsonEncode(merged));
-        }
-      } catch (e) {
-        debugPrint('Error parsing materials JSON: $e');
-        if (_materials.isEmpty && mounted) {
-          setState(() {
-            _errorMessage = 'Format data materi dari server tidak valid.';
-          });
+          return parseErr;
+        } catch (e) {
+          debugPrint('Error parsing materials JSON: $e');
+          const parseErr = 'Format data materi dari server tidak valid.';
+          if (_materials.isEmpty && mounted) {
+            setState(() {
+              _errorMessage = parseErr;
+            });
+          }
+          return parseErr;
         }
       }
-    } else if (_materials.isEmpty && mounted) {
+
       debugPrint(
         'Fetch materials HTTP ${response.statusCode}: '
         '${response.body.length > 300 ? response.body.substring(0, 300) : response.body}',
       );
-      setState(() {
-        _errorMessage = _extractServerError(response!);
-      });
+      final serverErr = _extractServerError(
+        response,
+        fallback:
+            'Gagal memuat materi dari server (HTTP ${response.statusCode}).',
+      );
+      if (_materials.isEmpty && mounted) {
+        setState(() {
+          _errorMessage = serverErr;
+        });
+      }
+      return serverErr;
+    } finally {
+      _isFetching = false;
     }
   }
 
@@ -409,36 +540,6 @@ class _MateriPageState extends State<MateriPage> {
     if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
     final mb = kb / 1024;
     return '${mb.toStringAsFixed(2)} MB';
-  }
-
-  String _mimeFromExtension(String ext) {
-    switch (ext.toLowerCase()) {
-      case 'pdf':
-        return 'application/pdf';
-      case 'doc':
-        return 'application/msword';
-      case 'docx':
-        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-      case 'ppt':
-        return 'application/vnd.ms-powerpoint';
-      case 'pptx':
-        return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-      case 'xls':
-        return 'application/vnd.ms-excel';
-      case 'xlsx':
-        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      case 'png':
-        return 'image/png';
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'mp4':
-        return 'video/mp4';
-      case 'txt':
-        return 'text/plain';
-      default:
-        return 'application/octet-stream';
-    }
   }
 
   Future<PlatformFile?> _pickLocalFileSafe() async {
@@ -508,6 +609,7 @@ class _MateriPageState extends State<MateriPage> {
     String selectedCat = 'Penyuluhan';
     String selectedType = 'PDF';
     bool isGoogleDriveSource = false;
+    bool isUploading = false;
     PlatformFile? selectedFile;
     final formKey = GlobalKey<FormState>();
 
@@ -884,14 +986,17 @@ class _MateriPageState extends State<MateriPage> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'File / Dokumen Materi *',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: labelColor,
+                          Expanded(
+                            child: Text(
+                              'File / Dokumen Materi *',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: labelColor,
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.all(2),
                             decoration: BoxDecoration(
@@ -1272,11 +1377,13 @@ class _MateriPageState extends State<MateriPage> {
                             ),
                             elevation: 2,
                           ),
-                          onPressed: () async {
+                          onPressed: isUploading
+                              ? null
+                              : () async {
                             if (!formKey.currentState!.validate()) return;
 
                             if (!isGoogleDriveSource && selectedFile == null) {
-                              ScaffoldMessenger.of(context).showSnackBar(
+                              ScaffoldMessenger.of(this.context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
                                     'Silakan klik "Pilih File" untuk memilih dokumen dari folder lokal terlebih dahulu.',
@@ -1286,25 +1393,6 @@ class _MateriPageState extends State<MateriPage> {
                               );
                               return;
                             }
-
-                            final now = DateTime.now();
-                            const months = [
-                              '',
-                              'Jan',
-                              'Feb',
-                              'Mar',
-                              'Apr',
-                              'Mei',
-                              'Jun',
-                              'Jul',
-                              'Agu',
-                              'Sep',
-                              'Okt',
-                              'Nov',
-                              'Des'
-                            ];
-                            final timeFormatted =
-                                '${now.day} ${months[now.month]} ${now.year}, ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
                             final driveUrl = isGoogleDriveSource
                                 ? driveUrlCtrl.text.trim()
@@ -1321,21 +1409,7 @@ class _MateriPageState extends State<MateriPage> {
 
                             final safeLocalPath = _safeFilePath(selectedFile);
 
-                            String fileDataUri = '';
-                            if (selectedFile?.bytes != null &&
-                                selectedFile!.bytes!.isNotEmpty &&
-                                selectedFile!.size <= 5 * 1024 * 1024) {
-                              final ext = resolvedFileName.contains('.')
-                                  ? resolvedFileName.split('.').last
-                                  : selectedType;
-                              final mime = _mimeFromExtension(ext);
-                              final b64 = base64Encode(selectedFile!.bytes!);
-                              fileDataUri = 'data:$mime;base64,$b64';
-                            }
-
                             final newMaterial = <String, dynamic>{
-                              'id':
-                                  'MAT-${DateTime.now().millisecondsSinceEpoch}',
                               'title': titleCtrl.text.trim(),
                               'category': selectedCat,
                               'type': selectedType,
@@ -1349,27 +1423,55 @@ class _MateriPageState extends State<MateriPage> {
                               'file_size': selectedFile != null
                                   ? _formatFileSize(selectedFile!.size)
                                   : '',
-                              'local_path': safeLocalPath,
-                              'file_data_uri': fileDataUri,
                               'description': descCtrl.text.trim(),
                               'uploader_name': _currentUserName,
                               'uploader_role': _currentUserRole == 'admin'
                                   ? 'Administrator Kehutanan'
                                   : 'Penyuluh Kehutanan',
-                              'uploaded_at': timeFormatted,
                             };
 
                             final pickedFile = selectedFile;
-                            Navigator.pop(ctx);
-                            await _saveNewMaterial(
+                            setModalState(() => isUploading = true);
+                            final errorMsg = await _saveNewMaterial(
                               newMaterial,
                               pickedFile: pickedFile,
                             );
+
+                            if (!mounted) return;
+                            if (errorMsg == null) {
+                              if (ctx.mounted) {
+                                Navigator.pop(ctx);
+                              }
+                            } else {
+                              if (ctx.mounted) {
+                                setModalState(() => isUploading = false);
+                              }
+                              ScaffoldMessenger.of(this.context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    content: Text(errorMsg),
+                                    backgroundColor: Colors.red.shade700,
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                            }
                           },
-                          icon: const Icon(Icons.check_circle_outline_rounded),
-                          label: const Text(
-                            'Upload & Publikasikan Materi',
-                            style: TextStyle(
+                          icon: isUploading
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.check_circle_outline_rounded),
+                          label: Text(
+                            isUploading
+                                ? 'Mengunggah Materi...'
+                                : 'Upload & Publikasikan Materi',
+                            style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.bold,
                             ),
@@ -1387,55 +1489,36 @@ class _MateriPageState extends State<MateriPage> {
     );
   }
 
-  Future<void> _saveNewMaterial(
+  Future<String?> _saveNewMaterial(
     Map<String, dynamic> newMaterial, {
     PlatformFile? pickedFile,
   }) async {
-    setState(() {
-      _materials.insert(0, newMaterial);
-      _errorMessage = null;
-    });
-
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_storageKey, jsonEncode(_materials));
+    final token = prefs.getString('token');
 
-    // Catat notifikasi materi baru agar dapat dinavigasi dari halaman Notifikasi
-    await NotificationService.instance.addMaterialCreatedNotification(
-      title: (newMaterial['title'] ?? 'Materi Edukasi').toString(),
-      category: (newMaterial['category'] ?? 'Penyuluhan').toString(),
-      fileType: (newMaterial['type'] ?? 'PDF').toString(),
-      materialId: newMaterial['id'],
-    );
+    if (!_isValidAuthToken(token)) {
+      return 'Sesi login Anda tidak valid untuk mengunggah materi. Silakan login kembali.';
+    }
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Materi "${newMaterial['title']}" (${newMaterial['file_name']}) berhasil diupload.',
-        ),
-        backgroundColor: const Color(0xFF2E7D32),
-      ),
-    );
+    final uri = Uri.parse(ApiConstants.materialsUrl);
+    final authToken = token!.trim();
 
-    // Kirim ke server backend agar terlihat oleh semua user di perangkat lain
     try {
-      final token = prefs.getString('token');
-      final hasAuthToken = token != null &&
-          token.isNotEmpty &&
-          !token.startsWith('offline_') &&
-          !token.startsWith('google_session_');
-      final uri = Uri.parse(
-        hasAuthToken
-            ? ApiConstants.materialsUrl
-            : '${ApiConstants.baseUrl}/api/materials/public',
-      );
+      late final http.Response response;
 
-      if (pickedFile != null && pickedFile.bytes != null) {
+      if (pickedFile != null) {
+        final bytes = pickedFile.bytes ??
+            (pickedFile.path != null && pickedFile.path!.isNotEmpty
+                ? await File(pickedFile.path!).readAsBytes()
+                : null);
+
+        if (bytes == null || bytes.isEmpty) {
+          return 'Berkas yang dipilih kosong atau tidak dapat dibaca.';
+        }
+
         final request = http.MultipartRequest('POST', uri);
         request.headers['Accept'] = 'application/json';
-        if (token != null && token.isNotEmpty) {
-          request.headers['Authorization'] = 'Bearer $token';
-        }
+        request.headers['Authorization'] = 'Bearer $authToken';
 
         request.fields['title'] = (newMaterial['title'] ?? '').toString();
         request.fields['category_name'] =
@@ -1454,27 +1537,22 @@ class _MateriPageState extends State<MateriPage> {
         request.files.add(
           http.MultipartFile.fromBytes(
             'file',
-            pickedFile.bytes!,
+            bytes,
             filename: pickedFile.name,
           ),
         );
 
         final streamed =
-            await request.send().timeout(const Duration(seconds: 15));
-        final response = await http.Response.fromStream(streamed);
-        if (response.statusCode == 200 || response.statusCode == 201) {
-          await _fetchLiveMaterialsFromServer(prefs);
-        }
+            await request.send().timeout(const Duration(seconds: 45));
+        response = await http.Response.fromStream(streamed);
       } else {
         final headers = {
           'Accept': 'application/json',
           'Content-Type': 'application/json',
+          'Authorization': 'Bearer $authToken',
         };
-        if (token != null && token.isNotEmpty) {
-          headers['Authorization'] = 'Bearer $token';
-        }
 
-        final response = await http
+        response = await http
             .post(
               uri,
               headers: headers,
@@ -1483,21 +1561,68 @@ class _MateriPageState extends State<MateriPage> {
                 'category_name': newMaterial['category'],
                 'file_type': newMaterial['type'],
                 'file_name': newMaterial['file_name'],
-                'file_path': newMaterial['file_path'],
                 'drive_url': newMaterial['drive_url'],
                 'description': newMaterial['description'],
                 'uploader_name': newMaterial['uploader_name'],
                 'uploader_role': newMaterial['uploader_role'],
               }),
             )
-            .timeout(const Duration(seconds: 8));
-
-        if (response.statusCode == 200 || response.statusCode == 201) {
-          await _fetchLiveMaterialsFromServer(prefs);
-        }
+            .timeout(const Duration(seconds: 30));
       }
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        dynamic createdId;
+        try {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map && decoded['success'] == false) {
+            return (decoded['message'] ?? 'Gagal mengunggah materi.')
+                .toString();
+          }
+          if (decoded is Map && decoded['data'] is Map) {
+            createdId = (decoded['data'] as Map)['id'];
+          }
+        } catch (_) {}
+
+        await _fetchLiveMaterialsFromServer(prefs);
+
+        await NotificationService.instance.addMaterialCreatedNotification(
+          title: (newMaterial['title'] ?? 'Materi Edukasi').toString(),
+          category: (newMaterial['category'] ?? 'Penyuluhan').toString(),
+          fileType: (newMaterial['type'] ?? 'PDF').toString(),
+          materialId: createdId ?? '',
+        );
+
+        if (mounted) {
+          setState(() {
+            _errorMessage = null;
+          });
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Materi "${newMaterial['title']}" (${newMaterial['file_name']}) berhasil diupload.',
+                ),
+                backgroundColor: const Color(0xFF2E7D32),
+              ),
+            );
+        }
+        return null;
+      }
+
+      return _extractServerError(
+        response,
+        fallback: 'Gagal mengunggah materi (HTTP ${response.statusCode}).',
+      );
+    } on TimeoutException {
+      return 'Upload materi melebihi batas waktu (timeout). Periksa koneksi internet lalu coba lagi.';
+    } on SocketException {
+      return 'Tidak ada koneksi internet. Pastikan jaringan aktif sebelum mengunggah materi.';
+    } on http.ClientException catch (e) {
+      return 'Koneksi ke server terputus saat upload: ${e.message}';
     } catch (e) {
-      debugPrint('Background backend upload material: $e');
+      debugPrint('Upload material error: $e');
+      return 'Terjadi kesalahan saat mengunggah materi: $e';
     }
   }
 
@@ -2572,96 +2697,177 @@ class _MateriPageState extends State<MateriPage> {
                         child: ElevatedButton.icon(
                           onPressed: isSaving ? null : () async {
                             if (!formKey.currentState!.validate()) return;
-                            final messenger = ScaffoldMessenger.of(context);
-                            setModalState(() => isSaving = true);
+                            final messenger = ScaffoldMessenger.of(this.context);
                             final prefs = await SharedPreferences.getInstance();
                             final token = prefs.getString('token');
                             final idStr = (material['id'] ?? '').toString();
 
-                            // 1. Update state lokal
-                            final updatedMaterial = Map<String, dynamic>.from(material);
-                            updatedMaterial['title'] = titleCtrl.text.trim();
-                            updatedMaterial['category'] = selectedCat;
-                            updatedMaterial['category_name'] = selectedCat;
-                            updatedMaterial['description'] = descCtrl.text.trim();
-                            updatedMaterial['type'] = selectedType;
-                            if (replacementFile != null) {
-                              updatedMaterial['file_name'] = replacementFile!.name;
-                            }
-
-                            final idx = _materials.indexWhere((m) => m['id']?.toString() == idStr);
-                            if (idx != -1) {
-                              setState(() {
-                                _materials[idx] = updatedMaterial;
-                              });
-                              await prefs.setString(_storageKey, jsonEncode(_materials));
-                            }
-
-                            // 2. Kirim update ke backend Laravel & PostgreSQL Supabase
-                            try {
-                              if (!idStr.startsWith('MAT-')) {
-                                final hasAuthToken = token != null &&
-                                    token.isNotEmpty &&
-                                    !token.startsWith('offline_') &&
-                                    !token.startsWith('google_session_');
-                                final uri = Uri.parse(
-                                  hasAuthToken
-                                      ? '${ApiConstants.baseUrl}/api/materials/$idStr'
-                                      : '${ApiConstants.baseUrl}/api/materials/$idStr/public',
+                            if (!_isValidAuthToken(token)) {
+                              messenger
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                      'Sesi login tidak valid untuk mengedit materi. Silakan login kembali.',
+                                    ),
+                                    backgroundColor: Colors.red.shade700,
+                                  ),
                                 );
+                              return;
+                            }
 
-                                if (replacementFile != null && replacementFile!.bytes != null) {
-                                  final req = http.MultipartRequest('POST', uri);
-                                  req.headers['Accept'] = 'application/json';
-                                  if (token != null && token.isNotEmpty) {
-                                    req.headers['Authorization'] = 'Bearer $token';
+                            setModalState(() => isSaving = true);
+                            final authToken = token!.trim();
+                            final uri = Uri.parse(
+                              '${ApiConstants.baseUrl}/api/materials/$idStr',
+                            );
+
+                            try {
+                              late final http.Response response;
+                              if (replacementFile != null) {
+                                final bytes = replacementFile!.bytes ??
+                                    (replacementFile!.path != null &&
+                                            replacementFile!.path!.isNotEmpty
+                                        ? await File(replacementFile!.path!)
+                                            .readAsBytes()
+                                        : null);
+                                if (bytes == null || bytes.isEmpty) {
+                                  if (ctx.mounted) {
+                                    setModalState(() => isSaving = false);
                                   }
-                                  req.fields['title'] = titleCtrl.text.trim();
-                                  req.fields['category_name'] = selectedCat;
-                                  req.fields['description'] = descCtrl.text.trim();
-                                  req.fields['file_type'] = selectedType;
-                                  req.files.add(http.MultipartFile.fromBytes(
-                                    'file',
-                                    replacementFile!.bytes!,
-                                    filename: replacementFile!.name,
-                                  ));
-                                  final streamed = await req.send().timeout(const Duration(seconds: 15));
-                                  await http.Response.fromStream(streamed);
-                                } else {
-                                  final headers = {
-                                    'Accept': 'application/json',
-                                    'Content-Type': 'application/json',
-                                  };
-                                  if (token != null && token.isNotEmpty) {
-                                    headers['Authorization'] = 'Bearer $token';
-                                  }
-                                  await http.post(
-                                    uri,
-                                    headers: headers,
-                                    body: jsonEncode({
-                                      'title': titleCtrl.text.trim(),
-                                      'category_name': selectedCat,
-                                      'description': descCtrl.text.trim(),
-                                      'file_type': selectedType,
-                                    }),
-                                  ).timeout(const Duration(seconds: 8));
+                                  messenger
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: const Text(
+                                          'Berkas pengganti kosong atau tidak dapat dibaca.',
+                                        ),
+                                        backgroundColor: Colors.red.shade700,
+                                      ),
+                                    );
+                                  return;
                                 }
+                                final req = http.MultipartRequest('POST', uri);
+                                req.headers['Accept'] = 'application/json';
+                                req.headers['Authorization'] =
+                                    'Bearer $authToken';
+                                req.fields['title'] = titleCtrl.text.trim();
+                                req.fields['category_name'] = selectedCat;
+                                req.fields['description'] =
+                                    descCtrl.text.trim();
+                                req.fields['file_type'] = selectedType;
+                                req.files.add(
+                                  http.MultipartFile.fromBytes(
+                                    'file',
+                                    bytes,
+                                    filename: replacementFile!.name,
+                                  ),
+                                );
+                                final streamed = await req
+                                    .send()
+                                    .timeout(const Duration(seconds: 45));
+                                response =
+                                    await http.Response.fromStream(streamed);
+                              } else {
+                                final headers = {
+                                  'Accept': 'application/json',
+                                  'Content-Type': 'application/json',
+                                  'Authorization': 'Bearer $authToken',
+                                };
+                                response = await http
+                                    .post(
+                                      uri,
+                                      headers: headers,
+                                      body: jsonEncode({
+                                        'title': titleCtrl.text.trim(),
+                                        'category_name': selectedCat,
+                                        'description': descCtrl.text.trim(),
+                                        'file_type': selectedType,
+                                      }),
+                                    )
+                                    .timeout(const Duration(seconds: 30));
                               }
-                            } catch (e) {
-                              debugPrint('Sync edit material error: $e');
-                            }
 
-                            if (ctx.mounted) {
-                              Navigator.pop(ctx);
-                            }
-                            if (mounted) {
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text('Materi "${titleCtrl.text.trim()}" berhasil diperbarui.'),
-                                  backgroundColor: const Color(0xFF2E7D32),
-                                ),
-                              );
-                              await _fetchLiveMaterialsFromServer(prefs);
+                              if (response.statusCode == 200) {
+                                if (ctx.mounted) {
+                                  Navigator.pop(ctx);
+                                }
+                                if (mounted) {
+                                  await _fetchLiveMaterialsFromServer(prefs);
+                                  messenger
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Materi "${titleCtrl.text.trim()}" berhasil diperbarui.',
+                                        ),
+                                        backgroundColor:
+                                            const Color(0xFF2E7D32),
+                                      ),
+                                    );
+                                }
+                              } else {
+                                if (ctx.mounted) {
+                                  setModalState(() => isSaving = false);
+                                }
+                                messenger
+                                  ..hideCurrentSnackBar()
+                                  ..showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        _extractServerError(
+                                          response,
+                                          fallback:
+                                              'Gagal memperbarui materi (HTTP ${response.statusCode}).',
+                                        ),
+                                      ),
+                                      backgroundColor: Colors.red.shade700,
+                                    ),
+                                  );
+                              }
+                            } on TimeoutException {
+                              if (ctx.mounted) {
+                                setModalState(() => isSaving = false);
+                              }
+                              messenger
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                      'Waktu pembaruan materi habis. Silakan coba lagi.',
+                                    ),
+                                    backgroundColor: Colors.red.shade700,
+                                  ),
+                                );
+                            } on SocketException {
+                              if (ctx.mounted) {
+                                setModalState(() => isSaving = false);
+                              }
+                              messenger
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                      'Tidak ada koneksi internet.',
+                                    ),
+                                    backgroundColor: Colors.red.shade700,
+                                  ),
+                                );
+                            } catch (e) {
+                              if (ctx.mounted) {
+                                setModalState(() => isSaving = false);
+                              }
+                              debugPrint('Sync edit material error: $e');
+                              messenger
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Gagal memperbarui materi: $e',
+                                    ),
+                                    backgroundColor: Colors.red.shade700,
+                                  ),
+                                );
                             }
                           },
                           icon: isSaving
@@ -2712,47 +2918,93 @@ class _MateriPageState extends State<MateriPage> {
             ),
             onPressed: () async {
               Navigator.pop(ctx);
-              setState(() {
-                _materials.removeWhere((m) => m['id'] == material['id']);
-              });
+              final messenger = ScaffoldMessenger.of(context);
               final prefs = await SharedPreferences.getInstance();
-              await prefs.setString(_storageKey, jsonEncode(_materials));
-
               final idStr = (material['id'] ?? '').toString();
-              if (!idStr.startsWith('MAT-')) {
-                final token = prefs.getString('token');
-                final headers = <String, String>{'Accept': 'application/json'};
-                if (token != null && token.isNotEmpty) {
-                  headers['Authorization'] = 'Bearer $token';
-                }
-                try {
-                  final hasAuthToken = token != null &&
-                      token.isNotEmpty &&
-                      !token.startsWith('offline_') &&
-                      !token.startsWith('google_session_');
-                  final primaryUrl = hasAuthToken
-                      ? '${ApiConstants.baseUrl}/api/materials/$idStr'
-                      : '${ApiConstants.baseUrl}/api/materials/$idStr/public';
-                  final res = await http.delete(
-                    Uri.parse(primaryUrl),
-                    headers: headers,
-                  );
-                  if (!hasAuthToken && res.statusCode != 200) {
-                    await http.delete(
-                      Uri.parse(
-                        '${ApiConstants.baseUrl}/api/materials/$idStr',
+              final token = prefs.getString('token');
+
+              if (!_isValidAuthToken(token)) {
+                messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: const Text(
+                        'Sesi login tidak valid untuk menghapus materi. Silakan login kembali.',
                       ),
-                      headers: headers,
-                    );
-                  }
-                } catch (_) {}
+                      backgroundColor: Colors.red.shade700,
+                    ),
+                  );
+                return;
               }
 
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Materi berhasil dihapus.')),
-                );
-                await _fetchLiveMaterialsFromServer(prefs);
+              try {
+                final res = await http
+                    .delete(
+                      Uri.parse('${ApiConstants.baseUrl}/api/materials/$idStr'),
+                      headers: {
+                        'Accept': 'application/json',
+                        'Authorization': 'Bearer ${token!.trim()}',
+                      },
+                    )
+                    .timeout(const Duration(seconds: 30));
+
+                if (res.statusCode == 200) {
+                  if (mounted) {
+                    await _fetchLiveMaterialsFromServer(prefs);
+                    messenger
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(
+                        const SnackBar(
+                          content: Text('Materi berhasil dihapus.'),
+                          backgroundColor: Color(0xFF2E7D32),
+                        ),
+                      );
+                  }
+                } else {
+                  messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          _extractServerError(
+                            res,
+                            fallback:
+                                'Gagal menghapus materi (HTTP ${res.statusCode}).',
+                          ),
+                        ),
+                        backgroundColor: Colors.red.shade700,
+                      ),
+                    );
+                }
+              } on TimeoutException {
+                messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: const Text(
+                        'Waktu penghapusan materi habis. Silakan coba lagi.',
+                      ),
+                      backgroundColor: Colors.red.shade700,
+                    ),
+                  );
+              } on SocketException {
+                messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: const Text('Tidak ada koneksi internet.'),
+                      backgroundColor: Colors.red.shade700,
+                    ),
+                  );
+              } catch (e) {
+                messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: Text('Gagal menghapus materi: $e'),
+                      backgroundColor: Colors.red.shade700,
+                    ),
+                  );
               }
             },
             child: const Text('Hapus'),
@@ -2901,11 +3153,22 @@ class _MateriPageState extends State<MateriPage> {
             ),
             tooltip: 'Segarkan Materi',
             onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
               setState(() => _isLoading = true);
               final prefs = await SharedPreferences.getInstance();
-              await _fetchLiveMaterialsFromServer(prefs);
+              final err = await _fetchLiveMaterialsFromServer(prefs);
               if (mounted) {
                 setState(() => _isLoading = false);
+                if (err != null && _materials.isNotEmpty) {
+                  messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text(err),
+                        backgroundColor: Colors.red.shade700,
+                      ),
+                    );
+                }
               }
             },
           ),
@@ -2916,8 +3179,19 @@ class _MateriPageState extends State<MateriPage> {
         child: RefreshIndicator(
           color: const Color(0xFF2E7D32),
           onRefresh: () async {
+            final messenger = ScaffoldMessenger.of(context);
             final prefs = await SharedPreferences.getInstance();
-            await _fetchLiveMaterialsFromServer(prefs);
+            final err = await _fetchLiveMaterialsFromServer(prefs);
+            if (mounted && err != null && _materials.isNotEmpty) {
+              messenger
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  SnackBar(
+                    content: Text(err),
+                    backgroundColor: Colors.red.shade700,
+                  ),
+                );
+            }
           },
           child: ListView(
             padding: EdgeInsets.fromLTRB(

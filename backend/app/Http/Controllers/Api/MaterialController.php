@@ -6,23 +6,190 @@ use App\Http\Controllers\Controller;
 use App\Models\AppNotification;
 use App\Models\Material;
 use App\Models\User;
+use App\Services\SupabaseStorageService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class MaterialController extends Controller
 {
+    private const ALLOWED_EXTENSIONS = [
+        'pdf',
+        'doc',
+        'docx',
+        'ppt',
+        'pptx',
+        'xls',
+        'xlsx',
+        'txt',
+        'jpg',
+        'jpeg',
+        'png',
+        'mp4',
+    ];
+
+    private const ALLOWED_MIMES = [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'text/plain',
+        'image/jpeg',
+        'image/png',
+        'video/mp4',
+        'application/mp4',
+    ];
+
+    public function __construct(
+        private readonly SupabaseStorageService $supabaseStorage
+    ) {}
+
     private function isAdmin($user): bool
     {
         return $user && strtolower((string) $user->role) === 'admin';
     }
 
-    private function forgetMaterialsCache(): void
+    private function resolveBucket(): string
     {
+        return (string) (config('services.supabase.materials_bucket') ?: config('services.supabase.storage_bucket', 'reports'));
+    }
+
+    private function isExternalUrl(?string $path): bool
+    {
+        return is_string($path) && preg_match('/^https?:\/\//i', trim($path)) === 1;
+    }
+
+    private function resolveMaterialMime(UploadedFile $file, string $binary, string $ext): string
+    {
+        $finfoMime = null;
+        if (function_exists('finfo_open')) {
+            $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+            if ($finfo !== false) {
+                $detected = @finfo_buffer($finfo, $binary);
+                @finfo_close($finfo);
+                if (is_string($detected) && $detected !== '') {
+                    $finfoMime = strtolower($detected);
+                }
+            }
+        }
+
+        $clientMime = strtolower((string) ($file->getMimeType() ?: $finfoMime ?: ''));
+
+        if ($ext === 'docx' && in_array($finfoMime, ['application/zip', 'application/octet-stream', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], true)) {
+            return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        }
+        if ($ext === 'pptx' && in_array($finfoMime, ['application/zip', 'application/octet-stream', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'], true)) {
+            return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+        }
+        if ($ext === 'xlsx' && in_array($finfoMime, ['application/zip', 'application/octet-stream', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], true)) {
+            return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        }
+        if ($ext === 'doc' && in_array($finfoMime, ['application/msword', 'application/x-ole-storage', 'application/octet-stream'], true)) {
+            return 'application/msword';
+        }
+        if ($ext === 'ppt' && in_array($finfoMime, ['application/vnd.ms-powerpoint', 'application/x-ole-storage', 'application/octet-stream'], true)) {
+            return 'application/vnd.ms-powerpoint';
+        }
+        if ($ext === 'xls' && in_array($finfoMime, ['application/vnd.ms-excel', 'application/x-ole-storage', 'application/octet-stream'], true)) {
+            return 'application/vnd.ms-excel';
+        }
+        if ($ext === 'mp4' && in_array($finfoMime, ['video/mp4', 'application/mp4', 'application/octet-stream', 'video/quicktime'], true)) {
+            return 'video/mp4';
+        }
+
+        return $finfoMime ?: ($clientMime ?: 'application/octet-stream');
+    }
+
+    /**
+     * Validasi dan simpan file materi ke Supabase Storage (atau disk lokal pada non-produksi).
+     *
+     * @return array{file_path: string, file_name: string, file_type: string}
+     */
+    private function uploadMaterialFile(UploadedFile $file, int $userId): array
+    {
+        $ext = strtolower((string) $file->getClientOriginalExtension());
+        if (!in_array($ext, self::ALLOWED_EXTENSIONS, true)) {
+            throw ValidationException::withMessages([
+                'file' => ['Ekstensi file tidak didukung. Gunakan PDF, DOC, DOCX, PPT, PPTX, XLS, XLSX, TXT, JPG, PNG, atau MP4.'],
+            ]);
+        }
+
+        $size = (int) $file->getSize();
+        if ($size <= 0 || $size > (20480 * 1024)) {
+            throw ValidationException::withMessages([
+                'file' => ['Ukuran file materi maksimal 20 MB dan tidak boleh kosong.'],
+            ]);
+        }
+
+        $realPath = $file->getRealPath();
+        $binary = $realPath && file_exists($realPath) ? file_get_contents($realPath) : false;
+        if ($binary === false || $binary === '') {
+            throw ValidationException::withMessages([
+                'file' => ['Berkas materi tidak dapat dibaca.'],
+            ]);
+        }
+
+        $detectedMime = $this->resolveMaterialMime($file, $binary, $ext);
+        if (!in_array($detectedMime, self::ALLOWED_MIMES, true)) {
+            throw ValidationException::withMessages([
+                'file' => ['Tipe MIME berkas tidak diizinkan untuk materi edukasi.'],
+            ]);
+        }
+
+        $originalName = $file->getClientOriginalName() ?: "materi.{$ext}";
+        $cleanBase = pathinfo(preg_replace('/[^A-Za-z0-9._-]/', '_', $originalName), PATHINFO_FILENAME);
+        $cleanBase = trim((string) $cleanBase, '._-') ?: 'materi';
+        $uniqueName = "{$cleanBase}_" . date('YmdHis') . '_' . substr(uniqid('', false), -5) . ".{$ext}";
+        $storagePath = "materials/{$userId}/{$uniqueName}";
+
+        if ($this->supabaseStorage->isConfigured()) {
+            $uploaded = $this->supabaseStorage->upload(
+                $this->resolveBucket(),
+                $storagePath,
+                $binary,
+                $detectedMime
+            );
+            $storagePath = $uploaded['path'];
+        } elseif (app()->environment('production')) {
+            throw new \RuntimeException('Layanan penyimpanan file Supabase Storage belum dikonfigurasi pada server produksi.');
+        } else {
+            $stored = $file->storeAs("materials/{$userId}", $uniqueName, 'public');
+            if (!$stored) {
+                throw new \RuntimeException('Gagal menyimpan file materi ke penyimpanan lokal.');
+            }
+            $storagePath = $stored;
+        }
+
+        return [
+            'file_path' => $storagePath,
+            'file_name' => $originalName,
+            'file_type' => strtoupper($ext),
+        ];
+    }
+
+    private function deleteMaterialFile(?string $filePath): void
+    {
+        if (empty($filePath) || $this->isExternalUrl($filePath)) {
+            return;
+        }
+
+        if ($this->supabaseStorage->isConfigured()) {
+            $this->supabaseStorage->delete($this->resolveBucket(), $filePath);
+            return;
+        }
+
         try {
-            Cache::forget('materials_index_v2');
+            if (Storage::disk('public')->exists($filePath)) {
+                Storage::disk('public')->delete($filePath);
+            }
         } catch (\Throwable $e) {
+            Log::warning('Material local file delete warning', ['path' => $filePath, 'error' => $e->getMessage()]);
         }
     }
 
@@ -32,22 +199,17 @@ class MaterialController extends Controller
      */
     public function index()
     {
-        $fetchQuery = static fn () => Material::with([
+        $materials = Material::with([
             'user:id,name,email,role,nip,jabatan,wilayah',
             'category:id,name',
         ])->latest()->get();
-
-        try {
-            $materials = Cache::remember('materials_index_v2', 180, $fetchQuery);
-        } catch (\Throwable $e) {
-            $materials = $fetchQuery();
-        }
 
         return response()->json([
             'success' => true,
             'message' => 'Data materi edukasi berhasil diambil',
             'data' => $materials,
-        ])->header('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=300');
+        ])->header('Cache-Control', 'no-store, no-cache, must-revalidate')
+          ->header('Pragma', 'no-cache');
     }
 
     /**
@@ -68,7 +230,7 @@ class MaterialController extends Controller
         return response()->json([
             'success' => true,
             'data' => $material,
-        ]);
+        ])->header('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
 
     /**
@@ -85,49 +247,53 @@ class MaterialController extends Controller
             ], 404);
         }
 
-        $filePath = $material->file_path;
+        $filePath = trim((string) ($material->file_path ?? ''));
         $fileName = $material->file_name ?: ($material->title . '.' . strtolower($material->file_type ?: 'pdf'));
+        $safeName = str_replace(['"', "\r", "\n"], '', $fileName);
 
-        // If file_path is a direct external URL (Google Drive, HTTPS, etc.)
-        if (filter_var($filePath, FILTER_VALIDATE_URL)) {
+        // If file_path is a direct external HTTP(S) URL (Google Drive, HTTPS, etc.)
+        if ($this->isExternalUrl($filePath)) {
             return redirect($filePath);
         }
 
-        // If stored in public storage disk
+        if ($filePath !== '' && $this->supabaseStorage->isConfigured()) {
+            try {
+                $downloaded = $this->supabaseStorage->download($this->resolveBucket(), $filePath);
+                return response($downloaded['content'], 200, [
+                    'Content-Type' => $downloaded['content_type'] ?: 'application/octet-stream',
+                    'Content-Disposition' => 'attachment; filename="' . $safeName . '"',
+                    'Cache-Control' => 'private, no-store',
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Material Supabase download failed', [
+                    'material_id' => $material->id,
+                    'path' => $filePath,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        // Non-production / legacy local storage fallback
         try {
-            if ($filePath && Storage::disk('public')->exists($filePath)) {
-                return Storage::disk('public')->download($filePath, $fileName);
+            if ($filePath !== '' && Storage::disk('public')->exists($filePath)) {
+                return Storage::disk('public')->download($filePath, $safeName);
             }
 
-            // Check in default storage
-            if ($filePath && Storage::exists($filePath)) {
-                return Storage::download($filePath, $fileName);
+            if ($filePath !== '' && Storage::exists($filePath)) {
+                return Storage::download($filePath, $safeName);
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+            Log::warning('Material local download failed', [
+                'material_id' => $material->id,
+                'path' => $filePath,
+                'error' => $e->getMessage(),
+            ]);
+        }
 
-        // Fallback: Generate an official formatted summary document for download
-        $content = "DINAS KEHUTANAN PROVINSI JAWA BARAT\n";
-        $content .= "CABANG DINAS KEHUTANAN (CDK) WILAYAH V GARUT\n";
-        $content .= "=========================================================\n\n";
-        $content .= "DOKUMEN MATERI EDUKASI KEHUTANAN\n\n";
-        $content .= "JUDUL MATERI: " . $material->title . "\n";
-        $content .= "KATEGORI    : " . ($material->category_name ?: 'Penyuluhan') . "\n";
-        $content .= "PENGUNGGAH  : " . ($material->uploader_name ?: 'Administrator Kehutanan') . " (" . ($material->uploader_role ?: 'Penyuluh') . ")\n";
-        $content .= "TANGGAL     : " . ($material->created_at ? $material->created_at->format('d F Y, H:i') : date('d F Y')) . "\n";
-        $content .= "TIPE BERKAS : " . ($material->file_type ?: 'PDF') . "\n\n";
-        $content .= "RINGKASAN & DESKRIPSI MATERI:\n";
-        $content .= "---------------------------------------------------------\n";
-        $content .= ($material->description ?: 'Tidak ada deskripsi tambahan.') . "\n\n";
-        $content .= "---------------------------------------------------------\n";
-        $content .= "Dokumen ini diunduh melalui Aplikasi Phonebook CDK Wilayah V.\n";
-
-        $cleanTitle = preg_replace('/[^A-Za-z0-9_\-]/', '_', $material->title);
-        $safeFileName = ($cleanTitle ?: 'Materi_Kehutanan') . '.txt';
-
-        return response($content, 200, [
-            'Content-Type' => 'text/plain; charset=utf-8',
-            'Content-Disposition' => 'attachment; filename="' . $safeFileName . '"',
-        ]);
+        return response()->json([
+            'success' => false,
+            'message' => 'Berkas materi tidak ditemukan di penyimpanan.',
+        ], 404);
     }
 
     /**
@@ -136,6 +302,14 @@ class MaterialController extends Controller
      */
     public function store(Request $request)
     {
+        $user = $request->user() ?? $request->user('sanctum');
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sesi login tidak valid. Silakan login kembali.',
+            ], 401);
+        }
+
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'category_id' => 'nullable|exists:categories,id',
@@ -150,41 +324,57 @@ class MaterialController extends Controller
             'uploader_role' => 'nullable|string|max:50',
         ]);
 
-        $user = $request->user() ?? $request->user('sanctum');
+        if (
+            !$request->hasFile('file') &&
+            !$request->filled('drive_url') &&
+            !$request->filled('file_path')
+        ) {
+            throw ValidationException::withMessages([
+                'file' => ['Silakan unggah berkas materi atau masukkan tautan Google Drive.'],
+            ]);
+        }
 
         // Determine uploader name and role
-        $uploaderName = $validated['uploader_name']
-            ?? ($user ? $user->name : 'Penyuluh Kehutanan');
+        $uploaderName = !empty($validated['uploader_name'])
+            ? $validated['uploader_name']
+            : ($user->name ?: 'Penyuluh Kehutanan');
 
-        $uploaderRole = $validated['uploader_role']
-            ?? ($user ? $user->role : 'user');
+        $uploaderRole = !empty($validated['uploader_role'])
+            ? $validated['uploader_role']
+            : ($user->role ?: 'user');
 
-        $filePath = 'materials/default.pdf';
-        $fileName = $validated['file_name'] ?? 'Materi Edukasi Kehutanan.pdf';
+        $filePath = '';
+        $fileName = $validated['file_name'] ?? ($validated['title'] . '.pdf');
         $fileType = strtoupper($validated['file_type'] ?? 'PDF');
 
         if ($request->hasFile('file')) {
-            $file = $request->file('file');
-            $fileName = $file->getClientOriginalName();
-            $fileType = strtoupper($file->getClientOriginalExtension() ?: $fileType);
             try {
-                $stored = $file->store('materials', 'public');
-                if ($stored) {
-                    $filePath = $stored;
-                } else {
-                    $filePath = 'materials/' . $fileName;
-                }
+                $uploaded = $this->uploadMaterialFile($request->file('file'), (int) $user->id);
+                $filePath = $uploaded['file_path'];
+                $fileName = $uploaded['file_name'];
+                $fileType = $uploaded['file_type'] ?: $fileType;
+            } catch (ValidationException $e) {
+                throw $e;
             } catch (\Throwable $e) {
-                $filePath = 'materials/' . $fileName;
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage() ?: 'Gagal mengunggah berkas materi ke penyimpanan.',
+                ], 502);
             }
         } elseif ($request->filled('drive_url')) {
-            $filePath = $request->input('drive_url');
+            $driveUrl = trim((string) $request->input('drive_url'));
+            if (!$this->isExternalUrl($driveUrl)) {
+                throw ValidationException::withMessages([
+                    'drive_url' => ['Tautan Google Drive harus diawali http:// atau https://.'],
+                ]);
+            }
+            $filePath = $driveUrl;
         } elseif ($request->filled('file_path')) {
-            $filePath = $request->input('file_path');
+            $filePath = trim((string) $request->input('file_path'));
         }
 
         $material = Material::create([
-            'user_id' => $user ? $user->id : null,
+            'user_id' => $user->id,
             'category_id' => $validated['category_id'] ?? null,
             'category_name' => $validated['category_name'] ?? 'Penyuluhan',
             'title' => $validated['title'],
@@ -199,7 +389,7 @@ class MaterialController extends Controller
         // Catat notifikasi materi baru ke tabel app_notifications
         try {
             if (Schema::hasTable('app_notifications')) {
-                $targetUserId = $user ? $user->id : User::query()->value('id');
+                $targetUserId = $user->id ?: User::query()->value('id');
                 if ($targetUserId) {
                     AppNotification::create([
                         'user_id' => $targetUserId,
@@ -222,8 +412,6 @@ class MaterialController extends Controller
         } catch (\Throwable $e) {}
 
         $material->load(['user:id,name,email,role,nip,jabatan,wilayah', 'category']);
-
-        $this->forgetMaterialsCache();
 
         return response()->json([
             'success' => true,
@@ -271,38 +459,43 @@ class MaterialController extends Controller
             'file' => 'nullable|file|max:20480',
         ]);
 
+        $oldFilePath = $material->file_path;
+
+        if ($request->hasFile('file')) {
+            try {
+                $uploaded = $this->uploadMaterialFile(
+                    $request->file('file'),
+                    (int) ($material->user_id ?: $user->id)
+                );
+                $material->file_path = $uploaded['file_path'];
+                $material->file_name = $uploaded['file_name'];
+                $material->file_type = $uploaded['file_type'];
+            } catch (ValidationException $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage() ?: 'Gagal mengunggah berkas pengganti materi.',
+                ], 502);
+            }
+        } elseif (isset($validated['file_type'])) {
+            $material->file_type = strtoupper($validated['file_type']);
+        }
+
         $material->title = $validated['title'];
         $material->category_id = $validated['category_id'] ?? $material->category_id;
         if (isset($validated['category_name'])) {
             $material->category_name = $validated['category_name'];
         }
         $material->description = $validated['description'] ?? $material->description;
-        if (isset($validated['file_type'])) {
-            $material->file_type = strtoupper($validated['file_type']);
-        }
-
-        if ($request->hasFile('file')) {
-            try {
-                if ($material->file_path && Storage::disk('public')->exists($material->file_path)) {
-                    Storage::disk('public')->delete($material->file_path);
-                }
-            } catch (\Throwable $e) {}
-
-            $file = $request->file('file');
-            $material->file_name = $file->getClientOriginalName();
-            $material->file_type = strtoupper($file->getClientOriginalExtension());
-            try {
-                $stored = $file->store('materials', 'public');
-                if ($stored) {
-                    $material->file_path = $stored;
-                }
-            } catch (\Throwable $e) {}
-        }
 
         $material->save();
-        $material->load(['user:id,name,email,role,nip,jabatan,wilayah', 'category']);
 
-        $this->forgetMaterialsCache();
+        if ($request->hasFile('file') && $oldFilePath && $oldFilePath !== $material->file_path) {
+            $this->deleteMaterialFile($oldFilePath);
+        }
+
+        $material->load(['user:id,name,email,role,nip,jabatan,wilayah', 'category']);
 
         return response()->json([
             'success' => true,
@@ -341,15 +534,9 @@ class MaterialController extends Controller
             ], 403);
         }
 
-        try {
-            if ($material->file_path && Storage::disk('public')->exists($material->file_path)) {
-                Storage::disk('public')->delete($material->file_path);
-            }
-        } catch (\Throwable $e) {}
+        $this->deleteMaterialFile($material->file_path);
 
         $material->delete();
-
-        Cache::forget('materials_index_v2');
 
         return response()->json([
             'success' => true,

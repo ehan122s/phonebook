@@ -63,8 +63,8 @@ class Material extends Model
 
     public function getDownloadUrlAttribute(): string
     {
-        if (filter_var($this->file_path, FILTER_VALIDATE_URL)) {
-            return $this->file_path;
+        if (is_string($this->file_path) && preg_match('/^https?:\/\//i', trim($this->file_path))) {
+            return trim($this->file_path);
         }
 
         $base = 'https://phonebook-five-umber.vercel.app';

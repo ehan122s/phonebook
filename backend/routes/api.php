@@ -86,18 +86,14 @@ Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
 */
 
 Route::get('/materials', [MaterialController::class, 'index']);
-Route::get('/materials/{id}', [MaterialController::class, 'show']);
-Route::get('/materials/{id}/download', [MaterialController::class, 'download']);
-Route::post('/materials/public', [MaterialController::class, 'store']);
-Route::post('/materials/{id}/public', [MaterialController::class, 'update']);
-Route::put('/materials/{id}/public', [MaterialController::class, 'update']);
-Route::delete('/materials/{id}/public', [MaterialController::class, 'destroy']);
+Route::get('/materials/{id}', [MaterialController::class, 'show'])->whereNumber('id');
+Route::get('/materials/{id}/download', [MaterialController::class, 'download'])->whereNumber('id');
 
 Route::middleware('auth.api')->group(function () {
     Route::post('/materials', [MaterialController::class, 'store']);
-    Route::post('/materials/{id}', [MaterialController::class, 'update']);
-    Route::put('/materials/{id}', [MaterialController::class, 'update']);
-    Route::delete('/materials/{id}', [MaterialController::class, 'destroy']);
+    Route::post('/materials/{id}', [MaterialController::class, 'update'])->whereNumber('id');
+    Route::put('/materials/{id}', [MaterialController::class, 'update'])->whereNumber('id');
+    Route::delete('/materials/{id}', [MaterialController::class, 'destroy'])->whereNumber('id');
 });
 
 /*
