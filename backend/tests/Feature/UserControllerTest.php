@@ -137,4 +137,52 @@ class UserControllerTest extends TestCase
         $this->regularUser->refresh();
         $this->assertEquals('Nonaktif', $this->regularUser->status);
     }
+
+    public function test_admin_monitoring_keeps_existing_fields_and_returns_comparison_data(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        $response = $this->getJson('/api/admin/monitoring?compare_from=2026-10-01&compare_to=2026-10-07');
+
+        $response->assertOk()->assertJsonStructure([
+            'success',
+            'data' => [
+                'summary',
+                'stats_by_period',
+                'recent_reports',
+                'last_active_users',
+                'comparison' => [
+                    'period_a' => [
+                        'label',
+                        'date_from',
+                        'date_to',
+                        'total_reports',
+                        'pending_reports',
+                        'processed_reports',
+                        'monitoring_reports',
+                        'avg_achievement_percentage',
+                    ],
+                    'period_b' => [
+                        'label',
+                        'date_from',
+                        'date_to',
+                        'total_reports',
+                        'pending_reports',
+                        'processed_reports',
+                        'monitoring_reports',
+                        'avg_achievement_percentage',
+                    ],
+                    'deltas' => [
+                        'total_reports_diff',
+                        'total_reports_pct',
+                        'processed_reports_diff',
+                        'avg_achievement_diff',
+                    ],
+                    'by_category',
+                    'by_location',
+                    'monitoring_indicators' => ['period_a', 'period_b'],
+                ],
+            ],
+        ]);
+    }
 }

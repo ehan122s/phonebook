@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../admin_theme.dart';
+import '../widgets/admin_monitoring_comparison_card.dart';
 
 class AdminMonitoringSection extends StatelessWidget {
   final bool isWideScreen;
@@ -9,12 +10,18 @@ class AdminMonitoringSection extends StatelessWidget {
   final List<dynamic> reports;
   final List<dynamic> periodStats;
   final List<dynamic> lastActiveUsers;
+  final Map<String, dynamic> comparison;
   final String statusFilter;
   final DateTime? dateFrom;
   final DateTime? dateTo;
+  final DateTime? compareFrom;
+  final DateTime? compareTo;
   final Future<void> Function() onRefresh;
   final ValueChanged<DateTime> onDateFromChanged;
   final ValueChanged<DateTime> onDateToChanged;
+  final void Function(DateTimeRange periodA, DateTimeRange periodB)
+  onComparisonPresetChanged;
+  final ValueChanged<DateTimeRange> onComparisonRangeChanged;
   final ValueChanged<String> onStatusFilterChanged;
   final ValueChanged<Map<String, dynamic>> onUpdateReportStatus;
 
@@ -26,12 +33,17 @@ class AdminMonitoringSection extends StatelessWidget {
     required this.reports,
     required this.periodStats,
     required this.lastActiveUsers,
+    required this.comparison,
     required this.statusFilter,
     required this.dateFrom,
     required this.dateTo,
+    required this.compareFrom,
+    required this.compareTo,
     required this.onRefresh,
     required this.onDateFromChanged,
     required this.onDateToChanged,
+    required this.onComparisonPresetChanged,
+    required this.onComparisonRangeChanged,
     required this.onStatusFilterChanged,
     required this.onUpdateReportStatus,
   });
@@ -204,6 +216,14 @@ class AdminMonitoringSection extends StatelessWidget {
                 children: cards,
               );
             },
+          ),
+          const SizedBox(height: 18),
+          AdminMonitoringComparisonCard(
+            comparison: comparison,
+            compareFrom: compareFrom,
+            compareTo: compareTo,
+            onPresetChanged: onComparisonPresetChanged,
+            onRangeChanged: onComparisonRangeChanged,
           ),
           const SizedBox(height: 18),
           Text(

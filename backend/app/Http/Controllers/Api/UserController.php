@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Category;
 use App\Models\Report;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -265,6 +267,11 @@ class UserController extends Controller
             return $denied;
         }
 
+        $validated = $request->validate([
+            'compare_from' => 'nullable|date_format:Y-m-d',
+            'compare_to' => 'nullable|date_format:Y-m-d',
+        ]);
+
         $totalUsers = User::count();
         $activeUsers = User::where('status', 'Aktif')->count();
         $reportBaseQuery = Report::query();
@@ -321,6 +328,191 @@ class UserController extends Controller
                 'last_activity_at' => $u->reports_max_created_at ?? $u->updated_at?->toDateTimeString(),
             ]);
 
+        $today = now()->startOfDay();
+        $periodAFrom = $request->filled('date_from')
+            ? Carbon::parse($request->query('date_from'))->startOfDay()
+            : ($request->filled('date_to')
+                ? Carbon::parse($request->query('date_to'))->subDays(29)->startOfDay()
+                : $today->copy()->subDays(29));
+        $periodATo = $request->filled('date_to')
+            ? Carbon::parse($request->query('date_to'))->startOfDay()
+            : $today->copy();
+        $periodDays = max(1, $periodAFrom->diffInDays($periodATo) + 1);
+
+        if (!empty($validated['compare_from']) && !empty($validated['compare_to'])) {
+            $periodBFrom = Carbon::createFromFormat('Y-m-d', $validated['compare_from'])->startOfDay();
+            $periodBTo = Carbon::createFromFormat('Y-m-d', $validated['compare_to'])->startOfDay();
+            if (!$request->filled('date_from') && !$request->filled('date_to')) {
+                $periodAFrom = $periodBTo->copy()->addDay();
+                $periodATo = $periodAFrom->copy()->addDays($periodDays - 1);
+            }
+        } else {
+            $periodBTo = $periodAFrom->copy()->subDay();
+            $periodBFrom = $periodBTo->copy()->subDays($periodDays - 1);
+        }
+
+        $hasReportType = Schema::connection('db_laporan')->hasColumn('reports', 'report_type');
+        $hasAchievement = Schema::connection('db_laporan')->hasColumn('reports', 'achievement_percentage');
+        $aggregatePeriod = function (Carbon $from, Carbon $to) use ($hasAchievement): array {
+            $periodQuery = Report::query()->whereDate('activity_date', '>=', $from->toDateString())
+                ->whereDate('activity_date', '<=', $to->toDateString());
+            $total = (clone $periodQuery)->count();
+            $result = [
+                'label' => $from->format('d/m/Y') . ' - ' . $to->format('d/m/Y'),
+                'date_from' => $from->toDateString(),
+                'date_to' => $to->toDateString(),
+                'total_reports' => $total,
+                'pending_reports' => (clone $periodQuery)->whereIn('status', ['draft', 'terkirim'])->count(),
+                'processed_reports' => (clone $periodQuery)->whereIn('status', ['diperiksa', 'disetujui', 'ditolak'])->count(),
+                'monitoring_reports' => 0,
+                'avg_achievement_percentage' => null,
+            ];
+            if ($hasAchievement) {
+                $average = (clone $periodQuery)
+                    ->whereNotNull('achievement_percentage')
+                    ->avg('achievement_percentage');
+                $result['avg_achievement_percentage'] = $average === null ? null : (float) $average;
+            }
+            return $result;
+        };
+        $periodA = $aggregatePeriod($periodAFrom, $periodATo);
+        $periodB = $aggregatePeriod($periodBFrom, $periodBTo);
+
+        $monitoringIndicators = function (Carbon $from, Carbon $to) use ($hasReportType, $hasAchievement): array {
+            $result = [
+                'available' => $hasReportType,
+                'tercapai' => 0,
+                'belum_tercapai' => 0,
+                'tidak_tercapai' => 0,
+                'avg_achievement_percentage' => null,
+            ];
+            if (!$hasReportType) {
+                return $result;
+            }
+
+            $monitoringQuery = Report::query()
+                ->where('report_type', 'monitoring')
+                ->whereDate('activity_date', '>=', $from->toDateString())
+                ->whereDate('activity_date', '<=', $to->toDateString());
+            $result['report_count'] = (clone $monitoringQuery)->count();
+            $statusCounts = (clone $monitoringQuery)
+                ->select('status', DB::raw('COUNT(*) as total'))
+                ->groupBy('status')
+                ->get();
+            foreach ($statusCounts as $statusCount) {
+                $status = strtolower(trim((string) $statusCount->status));
+                if ($status === 'tercapai') {
+                    $result['tercapai'] = (int) $statusCount->total;
+                } elseif ($status === 'belum tercapai') {
+                    $result['belum_tercapai'] = (int) $statusCount->total;
+                } elseif ($status === 'tidak tercapai') {
+                    $result['tidak_tercapai'] = (int) $statusCount->total;
+                }
+            }
+            if ($hasAchievement) {
+                $average = (clone $monitoringQuery)
+                    ->whereNotNull('achievement_percentage')
+                    ->avg('achievement_percentage');
+                $result['avg_achievement_percentage'] = $average === null ? null : (float) $average;
+            }
+            return $result;
+        };
+        $periodA['monitoring_reports'] = $hasReportType
+            ? (int) (Report::query()->where('report_type', 'monitoring')
+                ->whereDate('activity_date', '>=', $periodAFrom->toDateString())
+                ->whereDate('activity_date', '<=', $periodATo->toDateString())->count())
+            : 0;
+        $periodB['monitoring_reports'] = $hasReportType
+            ? (int) (Report::query()->where('report_type', 'monitoring')
+                ->whereDate('activity_date', '>=', $periodBFrom->toDateString())
+                ->whereDate('activity_date', '<=', $periodBTo->toDateString())->count())
+            : 0;
+
+        $categoryCounts = function (Carbon $from, Carbon $to): array {
+            return Report::query()
+                ->whereDate('activity_date', '>=', $from->toDateString())
+                ->whereDate('activity_date', '<=', $to->toDateString())
+                ->select('category_id', DB::raw('COUNT(*) as total'))
+                ->groupBy('category_id')
+                ->get()
+                ->mapWithKeys(fn ($row) => [(string) ($row->category_id ?? 'null') => (int) $row->total])
+                ->all();
+        };
+        $categoriesA = $categoryCounts($periodAFrom, $periodATo);
+        $categoriesB = $categoryCounts($periodBFrom, $periodBTo);
+        $categoryIds = collect(array_merge(array_keys($categoriesA), array_keys($categoriesB)))
+            ->filter(fn ($id) => $id !== 'null')
+            ->unique()
+            ->values();
+        // Category and report data are fetched separately because they may use different databases.
+        $categoryNames = $categoryIds->isEmpty()
+            ? collect()
+            : Category::query()->whereIn('id', $categoryIds)->pluck('name', 'id');
+        $byCategory = collect(array_unique(array_merge(array_keys($categoriesA), array_keys($categoriesB))))
+            ->map(function ($id) use ($categoriesA, $categoriesB, $categoryNames) {
+                $countA = $categoriesA[$id] ?? 0;
+                $countB = $categoriesB[$id] ?? 0;
+                return [
+                    'category_id' => $id === 'null' ? null : $id,
+                    'category_name' => $id === 'null'
+                        ? 'Tanpa kategori'
+                        : (string) ($categoryNames[$id] ?? 'Kategori tidak tersedia'),
+                    'period_a' => $countA,
+                    'period_b' => $countB,
+                    'diff' => $countA - $countB,
+                ];
+            })
+            ->sortByDesc(fn ($row) => $row['period_a'] + $row['period_b'])
+            ->values();
+
+        $locationCounts = function (Carbon $from, Carbon $to): array {
+            return Report::query()
+                ->whereDate('activity_date', '>=', $from->toDateString())
+                ->whereDate('activity_date', '<=', $to->toDateString())
+                ->select('location', DB::raw('COUNT(*) as total'))
+                ->groupBy('location')
+                ->get()
+                ->mapWithKeys(fn ($row) => [(string) ($row->location ?: 'Tidak diketahui') => (int) $row->total])
+                ->all();
+        };
+        $locationsA = $locationCounts($periodAFrom, $periodATo);
+        $locationsB = $locationCounts($periodBFrom, $periodBTo);
+        $byLocation = collect(array_unique(array_merge(array_keys($locationsA), array_keys($locationsB))))
+            ->map(fn ($location) => [
+                'location' => $location,
+                'period_a' => $locationsA[$location] ?? 0,
+                'period_b' => $locationsB[$location] ?? 0,
+                'diff' => ($locationsA[$location] ?? 0) - ($locationsB[$location] ?? 0),
+            ])
+            ->sortByDesc(fn ($row) => $row['period_a'] + $row['period_b'])
+            ->take(10)
+            ->values();
+
+        $reportsDiff = $periodA['total_reports'] - $periodB['total_reports'];
+        $avgA = $periodA['avg_achievement_percentage'];
+        $avgB = $periodB['avg_achievement_percentage'];
+        $comparison = [
+            'available' => true,
+            'period_a' => $periodA,
+            'period_b' => $periodB,
+            'deltas' => [
+                'total_reports_diff' => $reportsDiff,
+                'total_reports_pct' => $periodB['total_reports'] === 0
+                    ? ($periodA['total_reports'] === 0 ? 0 : null)
+                    : round(($reportsDiff / $periodB['total_reports']) * 100, 1),
+                'processed_reports_diff' => $periodA['processed_reports'] - $periodB['processed_reports'],
+                'avg_achievement_diff' => $avgA === null || $avgB === null
+                    ? null
+                    : round((float) $avgA - (float) $avgB, 1),
+            ],
+            'by_category' => $byCategory,
+            'by_location' => $byLocation,
+            'monitoring_indicators' => [
+                'period_a' => $monitoringIndicators($periodAFrom, $periodATo),
+                'period_b' => $monitoringIndicators($periodBFrom, $periodBTo),
+            ],
+        ];
+
         return response()->json([
             'success' => true,
             'data' => [
@@ -335,6 +527,7 @@ class UserController extends Controller
                 'stats_by_period' => $statsByPeriod,
                 'recent_reports' => $recentReports,
                 'last_active_users' => $lastActiveUsers,
+                'comparison' => $comparison,
             ],
         ]);
     }

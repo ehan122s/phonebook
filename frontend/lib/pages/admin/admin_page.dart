@@ -65,12 +65,15 @@ class _AdminPageState extends State<AdminPage> {
   bool _isSyncingUsers = false;
 
   Map<String, dynamic> _monitoringSummary = const {};
+  Map<String, dynamic> _monitoringComparison = const {};
   List<dynamic> _monitoringReports = [];
   List<dynamic> _monitoringPeriodStats = [];
   List<dynamic> _lastActiveUsers = [];
   String _monitoringStatusFilter = 'Semua';
   DateTime? _monitoringDateFrom;
   DateTime? _monitoringDateTo;
+  DateTime? _monitoringCompareFrom;
+  DateTime? _monitoringCompareTo;
   bool _isLoadingMonitoring = false;
 
   int _totalJadwalCount = 0;
@@ -286,6 +289,8 @@ class _AdminPageState extends State<AdminPage> {
     final result = await AdminService.fetchMonitoring(
       dateFrom: _monitoringDateFrom,
       dateTo: _monitoringDateTo,
+      compareFrom: _monitoringCompareFrom,
+      compareTo: _monitoringCompareTo,
       status: _monitoringStatusFilter,
     );
     if (result.success && result.data != null && mounted) {
@@ -293,6 +298,9 @@ class _AdminPageState extends State<AdminPage> {
       setState(() {
         _monitoringSummary = data['summary'] is Map
             ? Map<String, dynamic>.from(data['summary'])
+            : const {};
+        _monitoringComparison = data['comparison'] is Map
+            ? Map<String, dynamic>.from(data['comparison'])
             : const {};
         _monitoringReports = data['recent_reports'] is List
             ? data['recent_reports']
@@ -557,16 +565,43 @@ class _AdminPageState extends State<AdminPage> {
         reports: _monitoringReports,
         periodStats: _monitoringPeriodStats,
         lastActiveUsers: _lastActiveUsers,
+        comparison: _monitoringComparison,
         statusFilter: _monitoringStatusFilter,
         dateFrom: _monitoringDateFrom,
         dateTo: _monitoringDateTo,
+        compareFrom: _monitoringCompareFrom,
+        compareTo: _monitoringCompareTo,
         onRefresh: _fetchMonitoringData,
         onDateFromChanged: (d) {
-          setState(() => _monitoringDateFrom = d);
+          setState(() {
+            _monitoringDateFrom = d;
+            _monitoringCompareFrom = null;
+            _monitoringCompareTo = null;
+          });
           _fetchMonitoringData();
         },
         onDateToChanged: (d) {
-          setState(() => _monitoringDateTo = d);
+          setState(() {
+            _monitoringDateTo = d;
+            _monitoringCompareFrom = null;
+            _monitoringCompareTo = null;
+          });
+          _fetchMonitoringData();
+        },
+        onComparisonPresetChanged: (periodA, periodB) {
+          setState(() {
+            _monitoringDateFrom = periodA.start;
+            _monitoringDateTo = periodA.end;
+            _monitoringCompareFrom = periodB.start;
+            _monitoringCompareTo = periodB.end;
+          });
+          _fetchMonitoringData();
+        },
+        onComparisonRangeChanged: (periodB) {
+          setState(() {
+            _monitoringCompareFrom = periodB.start;
+            _monitoringCompareTo = periodB.end;
+          });
           _fetchMonitoringData();
         },
         onStatusFilterChanged: (s) {

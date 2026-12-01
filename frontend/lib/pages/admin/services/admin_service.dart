@@ -237,6 +237,8 @@ class AdminService {
   static Future<AdminApiResult<Map<String, dynamic>>> fetchMonitoring({
     DateTime? dateFrom,
     DateTime? dateTo,
+    DateTime? compareFrom,
+    DateTime? compareTo,
     String status = 'Semua',
   }) async {
     try {
@@ -249,6 +251,14 @@ class AdminService {
       if (dateTo != null) {
         params['date_to'] =
             '${dateTo.year}-${dateTo.month.toString().padLeft(2, '0')}-${dateTo.day.toString().padLeft(2, '0')}';
+      }
+      if (compareFrom != null) {
+        params['compare_from'] =
+            '${compareFrom.year}-${compareFrom.month.toString().padLeft(2, '0')}-${compareFrom.day.toString().padLeft(2, '0')}';
+      }
+      if (compareTo != null) {
+        params['compare_to'] =
+            '${compareTo.year}-${compareTo.month.toString().padLeft(2, '0')}-${compareTo.day.toString().padLeft(2, '0')}';
       }
       if (status != 'Semua') {
         params['status'] = status;
