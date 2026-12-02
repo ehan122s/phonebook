@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Kth;
+use App\Models\KthMember;
 use App\Services\KthLegalitasStorageService;
 use Illuminate\Http\Request;
 
@@ -66,7 +67,8 @@ class KthController extends Controller
         $validated['status_legalitas'] = $validated['status_legalitas'] ?? 'belum_lengkap';
 
         $kth = Kth::create($validated);
-        $kth->loadCount('legalitasDocuments');
+        $this->syncLeadershipAndMembers($kth, $user->id);
+        $kth->loadCount(['legalitasDocuments', 'members', 'attendances']);
 
         return response()->json([
             'success' => true,
@@ -130,7 +132,8 @@ class KthController extends Controller
         unset($validated['user_id']);
 
         $kth->update($validated);
-        $kth->loadCount('legalitasDocuments');
+        $this->syncLeadershipAndMembers($kth, $user->id);
+        $kth->loadCount(['legalitasDocuments', 'members', 'attendances']);
 
         return response()->json([
             'success' => true,
@@ -212,5 +215,55 @@ class KthController extends Controller
         ], [
             'nama_kth.required' => 'Nama Kelompok Tani Hutan (KTH) wajib diisi.',
         ]);
+    }
+
+    /**
+     * Otomatis mendaftarkan Ketua, Sekretaris, Bendahara, dan daftar_anggota ke tabel kth_members
+     * bila belum ada di daftar anggota KTH.
+     */
+    private function syncLeadershipAndMembers(Kth $kth, int $userId): void
+    {
+        $candidates = [];
+        if (!empty($kth->ketua)) {
+            $candidates[] = ['nama' => trim((string) $kth->ketua), 'jabatan' => 'Ketua'];
+        }
+        if (!empty($kth->sekretaris)) {
+            $candidates[] = ['nama' => trim((string) $kth->sekretaris), 'jabatan' => 'Sekretaris'];
+        }
+        if (!empty($kth->bendahara)) {
+            $candidates[] = ['nama' => trim((string) $kth->bendahara), 'jabatan' => 'Bendahara'];
+        }
+        if (is_array($kth->daftar_anggota)) {
+            foreach ($kth->daftar_anggota as $rawName) {
+                $name = trim((string) $rawName);
+                if ($name !== '') {
+                    $candidates[] = ['nama' => $name, 'jabatan' => 'Anggota'];
+                }
+            }
+        }
+
+        if (empty($candidates)) {
+            return;
+        }
+
+        $existingNames = KthMember::where('kth_id', $kth->id)
+            ->pluck('nama_lengkap')
+            ->map(fn ($n) => strtolower(trim((string) $n)))
+            ->flip();
+
+        foreach ($candidates as $c) {
+            $lower = strtolower($c['nama']);
+            if ($lower === '' || $existingNames->has($lower)) {
+                continue;
+            }
+            KthMember::create([
+                'kth_id' => $kth->id,
+                'user_id' => $userId,
+                'nama_lengkap' => $c['nama'],
+                'jabatan' => $c['jabatan'],
+                'is_active' => true,
+            ]);
+            $existingNames->put($lower, true);
+        }
     }
 }

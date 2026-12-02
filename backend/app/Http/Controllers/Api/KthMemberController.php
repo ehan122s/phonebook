@@ -49,6 +49,12 @@ class KthMemberController extends Controller
             return response()->json(['success' => false, 'message' => 'Data KTH tidak ditemukan.'], 404);
         }
 
+        // Jika KTH sudah punya pengurus/daftar_anggota di profil KTH namun tabel kth_members masih kosong,
+        // sinkronkan otomatis sekali agar langsung muncul di daftar anggota & absensi.
+        if (!KthMember::where('kth_id', $kth->id)->exists()) {
+            $this->bootstrapMembersFromKth($kth);
+        }
+
         $query = KthMember::where('kth_id', $kth->id);
         if ($request->boolean('active_only')) {
             $query->where('is_active', true);
@@ -168,5 +174,43 @@ class KthMemberController extends Controller
             'success' => true,
             'message' => 'Anggota KTH berhasil dihapus.',
         ]);
+    }
+
+    private function bootstrapMembersFromKth(Kth $kth): void
+    {
+        $candidates = [];
+        if (!empty($kth->ketua)) {
+            $candidates[] = ['nama' => trim((string) $kth->ketua), 'jabatan' => 'Ketua'];
+        }
+        if (!empty($kth->sekretaris)) {
+            $candidates[] = ['nama' => trim((string) $kth->sekretaris), 'jabatan' => 'Sekretaris'];
+        }
+        if (!empty($kth->bendahara)) {
+            $candidates[] = ['nama' => trim((string) $kth->bendahara), 'jabatan' => 'Bendahara'];
+        }
+        if (is_array($kth->daftar_anggota)) {
+            foreach ($kth->daftar_anggota as $rawName) {
+                $name = trim((string) $rawName);
+                if ($name !== '') {
+                    $candidates[] = ['nama' => $name, 'jabatan' => 'Anggota'];
+                }
+            }
+        }
+
+        $seen = [];
+        foreach ($candidates as $c) {
+            $lower = strtolower($c['nama']);
+            if ($lower === '' || isset($seen[$lower])) {
+                continue;
+            }
+            $seen[$lower] = true;
+            KthMember::create([
+                'kth_id' => $kth->id,
+                'user_id' => $kth->user_id,
+                'nama_lengkap' => $c['nama'],
+                'jabatan' => $c['jabatan'],
+                'is_active' => true,
+            ]);
+        }
     }
 }

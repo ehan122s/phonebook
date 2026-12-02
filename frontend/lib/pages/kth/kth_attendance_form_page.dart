@@ -100,6 +100,29 @@ class _KthAttendanceFormPageState extends State<KthAttendanceFormPage> {
             catatan: (d['catatan'] ?? '').toString(),
           );
         }).toList();
+
+        // Jika masih draft, gabungkan anggota aktif yang belum masuk ke daftar absensi
+        if (!_isFinal) {
+          final activeMembers = await KthService.fetchMembers(
+            widget.kthId,
+            activeOnly: true,
+          );
+          final existingMemberIds = _rows
+              .where((r) => r.memberId != null)
+              .map((r) => r.memberId!)
+              .toSet();
+          for (final m in activeMembers) {
+            final mid = int.tryParse(m['id'].toString());
+            if (mid != null && !existingMemberIds.contains(mid)) {
+              _rows.add(_AttendanceRow(
+                memberId: mid,
+                name: (m['nama_lengkap'] ?? 'Anggota').toString(),
+                nomor: m['nomor_anggota']?.toString(),
+                jabatan: m['jabatan']?.toString(),
+              ));
+            }
+          }
+        }
       } else {
         final activeMembers = await KthService.fetchMembers(
           widget.kthId,
@@ -163,6 +186,94 @@ class _KthAttendanceFormPageState extends State<KthAttendanceFormPage> {
         r.status = 'hadir';
       }
     });
+  }
+
+  Future<void> _quickAddMember() async {
+    if (_isFinal) return;
+    final namaCtrl = TextEditingController();
+    final nomorCtrl = TextEditingController();
+    const jabatanOpts = ['Ketua', 'Sekretaris', 'Bendahara', 'Anggota'];
+    String jabatan = 'Anggota';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Tambah Anggota KTH'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: namaCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama Lengkap *',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: nomorCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nomor Anggota (opsional)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: jabatan,
+                decoration: const InputDecoration(
+                  labelText: 'Jabatan',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: jabatanOpts
+                    .map((j) => DropdownMenuItem(value: j, child: Text(j)))
+                    .toList(),
+                onChanged: (v) => setDlg(() => jabatan = v ?? 'Anggota'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            ElevatedButton(
+              onPressed: () {
+                if (namaCtrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, true);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: _primary, foregroundColor: Colors.white),
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true || !mounted) return;
+    try {
+      final created = await KthService.saveMember(widget.kthId, {
+        'nama_lengkap': namaCtrl.text.trim(),
+        'nomor_anggota': nomorCtrl.text.trim().isEmpty ? null : nomorCtrl.text.trim(),
+        'jabatan': jabatan,
+        'is_active': true,
+      });
+      if (!mounted) return;
+      setState(() {
+        _rows.add(_AttendanceRow(
+          memberId: int.tryParse(created['id'].toString()),
+          name: (created['nama_lengkap'] ?? '').toString(),
+          nomor: created['nomor_anggota']?.toString(),
+          jabatan: created['jabatan']?.toString(),
+        ));
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    }
   }
 
   Future<void> _pickDate() async {
@@ -288,35 +399,21 @@ class _KthAttendanceFormPageState extends State<KthAttendanceFormPage> {
     );
   }
 
-  Widget _statusButton(_AttendanceRow row, String value, String label, Color color) {
+  Widget _checklistCell(_AttendanceRow row, String value, Color color) {
     final selected = row.status == value;
-    return Expanded(
+    return SizedBox(
+      width: 56,
       child: InkWell(
         onTap: _isFinal
             ? null
             : () => setState(() => row.status = selected ? null : value),
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
-          decoration: BoxDecoration(
-            color: selected ? color : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: selected ? color : Colors.grey.shade400,
-              width: selected ? 1.5 : 1,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: selected ? Colors.white : Colors.grey.shade700,
-            ),
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Icon(
+            selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+            color: selected ? color : Colors.grey.shade500,
+            size: 24,
           ),
         ),
       ),
@@ -514,106 +611,183 @@ class _KthAttendanceFormPageState extends State<KthAttendanceFormPage> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Header Daftar Anggota + Tandai Semua Hadir
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  // Header Daftar Anggota + Tambah Anggota + Tandai Semua Hadir
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
                       Text(
                         'Daftar Anggota (${_rows.length})',
                         style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                       ),
-                      if (!_isFinal && _rows.isNotEmpty)
-                        ElevatedButton.icon(
-                          onPressed: _markAllHadir,
-                          icon: const Icon(Icons.done_all_rounded, size: 18),
-                          label: const Text('Tandai Semua Hadir'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _primary,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          ),
+                      if (!_isFinal)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _quickAddMember,
+                              icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                              label: const Text('Tambah Anggota'),
+                            ),
+                            if (_rows.isNotEmpty)
+                              ElevatedButton.icon(
+                                onPressed: _markAllHadir,
+                                icon: const Icon(Icons.done_all_rounded, size: 18),
+                                label: const Text('Tandai Semua Hadir'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: _primary,
+                                  foregroundColor: Colors.white,
+                                ),
+                              ),
+                          ],
                         ),
                     ],
                   ),
                   const SizedBox(height: 10),
 
                   if (_rows.isEmpty)
-                    const Card(
+                    Card(
+                      elevation: 0,
+                      color: isDark ? const Color(0xFF1E2822) : Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(
+                          color: isDark ? const Color(0xFF2E3D34) : const Color(0xFFE1EAE0),
+                        ),
+                      ),
                       child: Padding(
-                        padding: EdgeInsets.all(18),
-                        child: Text(
-                          'Belum ada anggota aktif pada KTH ini. Tambahkan anggota di halaman Detail KTH terlebih dahulu.',
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Belum ada anggota aktif pada KTH ini.',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'Tambahkan anggota KTH terlebih dahulu agar daftar hadir & kolom ceklis tampil di sini.',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                            if (!_isFinal) ...[
+                              const SizedBox(height: 10),
+                              ElevatedButton.icon(
+                                onPressed: _quickAddMember,
+                                icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                                label: const Text('Tambah Anggota Sekarang'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: _primary,
+                                  foregroundColor: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     )
                   else
-                    ..._rows.map((row) {
-                      return Card(
-                        elevation: 0,
-                        color: isDark ? const Color(0xFF1E2822) : Colors.white,
-                        margin: const EdgeInsets.only(bottom: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(
-                            color: isDark ? const Color(0xFF2E3D34) : const Color(0xFFE1EAE0),
-                          ),
+                    Card(
+                      elevation: 0,
+                      color: isDark ? const Color(0xFF1E2822) : Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(
+                          color: isDark ? const Color(0xFF2E3D34) : const Color(0xFFE1EAE0),
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
+                      ),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: (MediaQuery.sizeOf(context).width - 36)
+                              .clamp(430.0, 960.0),
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      row.name,
-                                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: _primary.withValues(alpha: 0.08),
+                                  borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                                ),
+                                child: const Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Nama Anggota',
+                                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 56,
+                                      child: Text('Hadir', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                                    ),
+                                    SizedBox(
+                                      width: 56,
+                                      child: Text('Izin', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                                    ),
+                                    SizedBox(
+                                      width: 56,
+                                      child: Text('Sakit', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                                    ),
+                                    SizedBox(
+                                      width: 66,
+                                      child: Text('Tidak Hadir', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              ..._rows.asMap().entries.map((entry) {
+                                final idx = entry.key;
+                                final row = entry.value;
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      top: BorderSide(
+                                        color: isDark ? const Color(0xFF2E3D34) : const Color(0xFFE8EFE7),
+                                      ),
                                     ),
                                   ),
-                                  if ((row.jabatan ?? '').isNotEmpty)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: _primary.withValues(alpha: 0.12),
-                                        borderRadius: BorderRadius.circular(999),
-                                      ),
-                                      child: Text(
-                                        row.jabatan!,
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: _primary,
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${idx + 1}. ${row.name}',
+                                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                            ),
+                                            if ((row.jabatan ?? '').isNotEmpty || (row.nomor ?? '').isNotEmpty)
+                                              Text(
+                                                [
+                                                  if ((row.jabatan ?? '').isNotEmpty) row.jabatan,
+                                                  if ((row.nomor ?? '').isNotEmpty) 'No: ${row.nomor}',
+                                                ].join(' • '),
+                                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                                              ),
+                                          ],
                                         ),
                                       ),
-                                    ),
-                                ],
-                              ),
-                              if ((row.nomor ?? '').isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: Text(
-                                    'No. Anggota: ${row.nomor}',
-                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                      _checklistCell(row, 'hadir', Colors.green.shade700),
+                                      _checklistCell(row, 'izin', Colors.blue.shade700),
+                                      _checklistCell(row, 'sakit', Colors.orange.shade800),
+                                      SizedBox(
+                                        width: 66,
+                                        child: Center(
+                                          child: _checklistCell(row, 'tidak_hadir', Colors.red.shade700),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  _statusButton(row, 'hadir', 'Hadir', Colors.green.shade700),
-                                  const SizedBox(width: 6),
-                                  _statusButton(row, 'izin', 'Izin', Colors.blue.shade700),
-                                  const SizedBox(width: 6),
-                                  _statusButton(row, 'sakit', 'Sakit', Colors.orange.shade800),
-                                  const SizedBox(width: 6),
-                                  _statusButton(row, 'tidak_hadir', 'Alpa', Colors.red.shade700),
-                                ],
-                              ),
+                                );
+                              }),
                             ],
                           ),
                         ),
-                      );
-                    }),
+                      ),
+                    ),
 
                   if (!_isFinal) ...[
                     const SizedBox(height: 10),

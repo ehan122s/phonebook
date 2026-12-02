@@ -57,12 +57,21 @@ class KthService {
     return MediaType('image', 'jpeg');
   }
 
+  static Future<Database?> _tryGetDb() async {
+    if (kIsWeb) return null;
+    try {
+      return await OfflineDatabase.instance.database;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Mengambil daftar KTH dari server (primary) atau SQLite per akun saat offline.
   static Future<List<Map<String, dynamic>>> fetchKths({
     String search = '',
   }) async {
     final auth = await _authContext();
-    final db = await OfflineDatabase.instance.database;
+    final db = await _tryGetDb();
 
     if (!_isOfflineToken(auth.token)) {
       try {
@@ -88,50 +97,62 @@ class KthService {
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
 
-          // Cache ke SQLite per akun jika bukan query pencarian terfilter
-          if (search.trim().isEmpty) {
-            await db.delete(
-              'offline_kths',
-              where: "account_key = ? AND sync_status = 'synced'",
-              whereArgs: [auth.accountKey],
-            );
-            for (final item in list) {
-              await db.insert('offline_kths', {
-                'account_key': auth.accountKey,
-                'server_id': item['id'],
-                'nama_kth': (item['nama_kth'] ?? '').toString(),
-                'payload_json': jsonEncode(item),
-                'sync_status': 'synced',
-                'updated_at': DateTime.now().toIso8601String(),
-              });
-            }
+          if (db != null) {
+            try {
+              // Cache ke SQLite per akun jika bukan query pencarian terfilter
+              if (search.trim().isEmpty) {
+                await db.delete(
+                  'offline_kths',
+                  where: "account_key = ? AND sync_status = 'synced'",
+                  whereArgs: [auth.accountKey],
+                );
+                for (final item in list) {
+                  await db.insert('offline_kths', {
+                    'account_key': auth.accountKey,
+                    'server_id': item['id'],
+                    'nama_kth': (item['nama_kth'] ?? '').toString(),
+                    'payload_json': jsonEncode(item),
+                    'sync_status': 'synced',
+                    'updated_at': DateTime.now().toIso8601String(),
+                  });
+                }
+              }
+
+              // Gabungkan draf KTH offline yang belum tersinkronkan
+              final pendingRows = await db.query(
+                'offline_kths',
+                where: "account_key = ? AND sync_status != 'synced'",
+                whereArgs: [auth.accountKey],
+                orderBy: 'updated_at DESC',
+              );
+              final pendingList = pendingRows.map((row) {
+                final map = Map<String, dynamic>.from(
+                  jsonDecode((row['payload_json'] ?? '{}').toString()) as Map,
+                );
+                map['local_id'] = row['id'];
+                map['is_offline'] = true;
+                return map;
+              }).toList();
+
+              return [...pendingList, ...list];
+            } catch (_) {}
           }
 
-          // Gabungkan draf KTH offline yang belum tersinkronkan
-          final pendingRows = await db.query(
-            'offline_kths',
-            where: "account_key = ? AND sync_status != 'synced'",
-            whereArgs: [auth.accountKey],
-            orderBy: 'updated_at DESC',
-          );
-          final pendingList = pendingRows.map((row) {
-            final map = Map<String, dynamic>.from(
-              jsonDecode((row['payload_json'] ?? '{}').toString()) as Map,
-            );
-            map['local_id'] = row['id'];
-            map['is_offline'] = true;
-            return map;
-          }).toList();
-
-          return [...pendingList, ...list];
+          return list;
         }
         throw Exception(_extractError(res, 'Gagal memuat data KTH.'));
       } on TimeoutException {
-        // Fallback ke cache offline akun aktif
+        if (db == null) {
+          throw Exception('Koneksi ke server timeout saat memuat data KTH.');
+        }
       } on SocketException {
-        // Fallback ke cache offline akun aktif
+        if (db == null) {
+          throw Exception('Tidak ada koneksi internet untuk memuat data KTH.');
+        }
       }
     }
+
+    if (db == null) return [];
 
     final rows = await db.query(
       'offline_kths',
@@ -218,7 +239,10 @@ class KthService {
     }
 
     // Simpan sebagai draft offline per akun jika belum ada internet (untuk KTH baru)
-    final db = await OfflineDatabase.instance.database;
+    final db = await _tryGetDb();
+    if (db == null) {
+      throw Exception('Tidak dapat menyimpan data KTH tanpa koneksi internet pada perangkat ini.');
+    }
     final localId = await db.insert('offline_kths', {
       'account_key': auth.accountKey,
       'server_id': id,
@@ -238,8 +262,8 @@ class KthService {
 
   static Future<void> deleteKth(dynamic id, {int? localId}) async {
     final auth = await _authContext();
-    final db = await OfflineDatabase.instance.database;
-    if (localId != null) {
+    final db = await _tryGetDb();
+    if (localId != null && db != null) {
       await db.delete(
         'offline_kths',
         where: 'id = ? AND account_key = ?',
@@ -262,11 +286,13 @@ class KthService {
       throw Exception(_extractError(res, 'Gagal menghapus data KTH.'));
     }
 
-    await db.delete(
-      'offline_kths',
-      where: 'server_id = ? AND account_key = ?',
-      whereArgs: [id, auth.accountKey],
-    );
+    if (db != null) {
+      await db.delete(
+        'offline_kths',
+        where: 'server_id = ? AND account_key = ?',
+        whereArgs: [id, auth.accountKey],
+      );
+    }
   }
 
   // ==================== LEGALITAS DOKUMEN KTH ====================
@@ -352,7 +378,10 @@ class KthService {
       savedPath = file.path;
     }
 
-    final db = await OfflineDatabase.instance.database;
+    final db = await _tryGetDb();
+    if (db == null) {
+      throw Exception('Gagal mengunggah dokumen legalitas. Periksa koneksi internet Anda.');
+    }
     final queueId = await db.insert('offline_kth_legalitas', {
       'account_key': auth.accountKey,
       'kth_id': kthId,
@@ -478,7 +507,8 @@ class KthService {
     final auth = await _authContext();
     if (_isOfflineToken(auth.token)) return 0;
 
-    final db = await OfflineDatabase.instance.database;
+    final db = await _tryGetDb();
+    if (db == null) return 0;
     int syncedCount = 0;
 
     // 1. Sinkronkan KTH baru yang dibuat saat offline
@@ -573,7 +603,8 @@ class KthService {
 
   static Future<int> getPendingOfflineCount() async {
     final auth = await _authContext();
-    final db = await OfflineDatabase.instance.database;
+    final db = await _tryGetDb();
+    if (db == null) return 0;
     final r1 = Sqflite.firstIntValue(
           await db.rawQuery(
             "SELECT COUNT(*) FROM offline_kths WHERE account_key = ? AND sync_status = 'pending'",
