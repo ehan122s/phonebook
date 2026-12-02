@@ -83,13 +83,17 @@ class MonitoringCalculationService
         $targetPeriod = trim((string) ($data['target_period'] ?? $period));
         $officer = trim((string) ($data['officer_name'] ?? '-'));
         $unit = trim((string) ($data['target_unit'] ?? 'unit'));
+        $actualUnit = trim((string) ($data['actual_unit'] ?? $unit));
+        $targetName = trim((string) ($data['target_name'] ?? '-'));
+        $targetNotes = trim((string) ($data['target_notes'] ?? '-'));
+        $actualNotes = trim((string) ($data['actual_notes'] ?? '-'));
 
         $targetVal = isset($data['target_value']) && $data['target_value'] !== '' ? (float) $data['target_value'] : null;
         $actualVal = isset($data['actual_value']) && $data['actual_value'] !== '' ? (float) $data['actual_value'] : null;
         $calc = $this->calculate($targetVal, $actualVal);
 
         $targetStr = $targetVal !== null ? $this->formatNumber($targetVal) . " {$unit}" : '-';
-        $actualStr = $actualVal !== null ? $this->formatNumber($actualVal) . " {$unit}" : '-';
+        $actualStr = $actualVal !== null ? $this->formatNumber($actualVal) . " {$actualUnit}" : '-';
         $pctStr = $calc['achievement_percentage'] !== null ? $this->formatNumber($calc['achievement_percentage']) . '%' : '-';
         $remStr = $calc['remaining_target'] !== null ? $this->formatNumber($calc['remaining_target']) . " {$unit}" : '-';
         $statusStr = $calc['achievement_status'];
@@ -108,23 +112,26 @@ class MonitoringCalculationService
             "1. Nama Kegiatan          : {$activityName}",
             "2. Periode Monitoring     : {$period}",
             "3. Petugas / Pelaksana    : {$officer}",
-            "4. Target Direncanakan    : {$targetStr}" . ($targetPeriod !== '' && $targetPeriod !== '-' ? " (Periode: {$targetPeriod})" : ''),
-            "5. Hasil Aktual           : {$actualStr}",
-            "6. Persentase Capaian     : {$pctStr}",
-            "7. Sisa Target            : {$remStr}",
-            "8. Status Pencapaian      : {$statusStr}",
+            "4. Nama Target            : " . ($targetName !== '' ? $targetName : '-'),
+            "5. Keterangan Target      : " . ($targetNotes !== '' ? $targetNotes : '-'),
+            "6. Target Direncanakan    : {$targetStr}" . ($targetPeriod !== '' && $targetPeriod !== '-' ? " (Periode: {$targetPeriod})" : ''),
+            "7. Hasil Aktual           : {$actualStr}",
+            "8. Keterangan Hasil       : " . ($actualNotes !== '' ? $actualNotes : '-'),
+            "9. Persentase Capaian     : {$pctStr}",
+            "10. Sisa Target           : {$remStr}",
+            "11. Status Pencapaian     : {$statusStr}",
             '',
-            '9. Fakta & Kondisi Lapangan:',
+            '12. Fakta & Kondisi Lapangan:',
             $facts !== '' ? $facts : '-',
             '',
-            '10. Kendala & Penyebab Belum Tercapai:',
+            '13. Kendala & Penyebab Belum Tercapai:',
             'Kendala: ' . ($obstacles !== '' ? $obstacles : '-'),
             'Penyebab: ' . ($causes !== '' ? $causes : '-'),
             '',
-            '11. Rekomendasi Perbaikan:',
+            '14. Rekomendasi Perbaikan:',
             $recommendations !== '' ? $recommendations : '-',
             '',
-            '12. Rencana Tindak Lanjut:',
+            '15. Rencana Tindak Lanjut:',
             $followUp !== '' ? $followUp : '-',
             'Target Penyelesaian Berikutnya: ' . ($nextDate !== '' ? $nextDate : '-'),
         ];

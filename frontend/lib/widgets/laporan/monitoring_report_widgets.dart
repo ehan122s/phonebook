@@ -84,10 +84,15 @@ class MonitoringReportFormSections extends StatelessWidget {
   final TextEditingController activityNameController;
   final TextEditingController monitoringPeriodController;
   final TextEditingController officerNameController;
+  final TextEditingController categoryNameController;
+  final TextEditingController targetNameController;
   final TextEditingController targetValueController;
   final TextEditingController targetPeriodController;
+  final TextEditingController targetNotesController;
   final TextEditingController customUnitController;
   final TextEditingController actualValueController;
+  final TextEditingController actualUnitController;
+  final TextEditingController actualNotesController;
   final TextEditingController fieldFactsController;
   final TextEditingController obstaclesController;
   final TextEditingController failureCausesController;
@@ -115,10 +120,15 @@ class MonitoringReportFormSections extends StatelessWidget {
     required this.activityNameController,
     required this.monitoringPeriodController,
     required this.officerNameController,
+    required this.categoryNameController,
+    required this.targetNameController,
     required this.targetValueController,
     required this.targetPeriodController,
+    required this.targetNotesController,
     required this.customUnitController,
     required this.actualValueController,
+    required this.actualUnitController,
+    required this.actualNotesController,
     required this.fieldFactsController,
     required this.obstaclesController,
     required this.failureCausesController,
@@ -206,6 +216,13 @@ class MonitoringReportFormSections extends StatelessWidget {
               ? 'Nama petugas wajib diisi'
               : null,
         ),
+        const SizedBox(height: 12),
+        fieldBuilder(
+          controller: categoryNameController,
+          label: 'Kategori Kegiatan (opsional)',
+          hint: 'Contoh: Penyuluhan, TRK, Rehabilitasi',
+          icon: Icons.category_outlined,
+        ),
         const SizedBox(height: 18),
         _SubSectionHeader(
           badge: 'B',
@@ -213,6 +230,16 @@ class MonitoringReportFormSections extends StatelessWidget {
           subtitle: 'Isi target numerik beserta periode dan satuan kegiatan.',
         ),
         const SizedBox(height: 10),
+        fieldBuilder(
+          controller: targetNameController,
+          label: 'Nama Target *',
+          hint: 'Contoh: Kelompok Tani binaan',
+          icon: Icons.outlined_flag,
+          validator: (val) => (val == null || val.trim().isEmpty)
+              ? 'Nama target wajib diisi'
+              : null,
+        ),
+        const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -303,6 +330,14 @@ class MonitoringReportFormSections extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 18),
+        fieldBuilder(
+          controller: targetNotesController,
+          label: 'Keterangan Target (opsional)',
+          hint: 'Catatan, ruang lingkup, atau rincian target',
+          icon: Icons.notes_outlined,
+          maxLines: 2,
+        ),
+        const SizedBox(height: 18),
         _SubSectionHeader(
           badge: 'C',
           title: 'Hasil Aktual & Fakta Lapangan',
@@ -311,7 +346,7 @@ class MonitoringReportFormSections extends StatelessWidget {
         const SizedBox(height: 10),
         fieldBuilder(
           controller: actualValueController,
-          label: 'Hasil Aktual Dicapai ($_effectiveUnit) *',
+          label: 'Hasil Aktual Dicapai *',
           hint: 'Masukkan angka hasil nyata yang dicapai',
           icon: Icons.analytics_outlined,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -323,6 +358,52 @@ class MonitoringReportFormSections extends StatelessWidget {
             }
             return null;
           },
+        ),
+        const SizedBox(height: 12),
+        fieldBuilder(
+          controller: actualUnitController,
+          label: 'Satuan Hasil Aktual *',
+          hint: 'Default mengikuti satuan target',
+          icon: Icons.straighten_outlined,
+          onChanged: (_) => onValuesChanged(),
+          validator: (val) => (val == null || val.trim().isEmpty)
+              ? 'Satuan hasil aktual wajib diisi'
+              : null,
+        ),
+        if (actualUnitController.text.trim().isNotEmpty &&
+            actualUnitController.text.trim().toLowerCase() !=
+                _effectiveUnit.toLowerCase()) ...[
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF3E0),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFE65100).withValues(alpha: 0.45)),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.warning_amber_rounded, size: 18, color: Color(0xFFE65100)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Satuan hasil aktual berbeda dari satuan target. Perbandingan disimpan terpisah dan harus ditinjau.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF8A4B08)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        fieldBuilder(
+          controller: actualNotesController,
+          label: 'Keterangan Hasil Aktual (opsional)',
+          hint: 'Catatan pencapaian atau kondisi hasil',
+          icon: Icons.notes_outlined,
+          maxLines: 2,
         ),
         const SizedBox(height: 12),
         _LiveCalculationPanel(calc: calc),
@@ -663,6 +744,11 @@ class MonitoringSummaryCard extends StatelessWidget {
     final monitoringPeriod = _pick(merged, 'monitoring_period');
     final officerName = _pick(merged, 'officer_name');
     final targetPeriod = _pick(merged, 'target_period');
+    final targetName = _pick(merged, 'target_name');
+    final targetNotes = _pick(merged, 'target_notes');
+    final actualUnit = _pick(merged, 'actual_unit', unit);
+    final actualNotes = _pick(merged, 'actual_notes');
+    final categoryName = _pick(merged, 'category_name');
     final fieldFacts = _pick(merged, 'field_facts');
     final obstacles = _pick(merged, 'obstacles');
     final failureCauses = _pick(merged, 'failure_causes');
@@ -696,9 +782,15 @@ class MonitoringSummaryCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               _SummaryRow(label: 'Kegiatan Dimonitor', value: activityName),
+              _SummaryRow(label: 'Kategori', value: categoryName),
               _SummaryRow(label: 'Periode Monitoring', value: monitoringPeriod),
               _SummaryRow(label: 'Periode Target', value: targetPeriod),
               _SummaryRow(label: 'Petugas / Pelaksana', value: officerName),
+              _SummaryRow(label: 'Nama Target', value: targetName),
+              _SummaryRow(label: 'Keterangan Target', value: targetNotes),
+              _SummaryRow(label: 'Target', value: calc.formattedTarget),
+              _SummaryRow(label: 'Hasil Aktual', value: '${calc.actualValue == null ? '-' : MonitoringCalculator.formatNumber(calc.actualValue)} $actualUnit'),
+              _SummaryRow(label: 'Keterangan Hasil', value: actualNotes),
               const Divider(height: 18),
               _SummaryRow(label: 'Fakta Lapangan', value: fieldFacts),
               _SummaryRow(label: 'Kendala', value: obstacles),

@@ -396,17 +396,73 @@ class _AdminMonitoringComparisonCardState
         'Belum ada laporan monitoring pada periode ini.',
       );
     }
+    final byUnit = _list(comparison['by_unit']);
     return LayoutBuilder(
       builder: (context, constraints) {
         final panelWidth = constraints.maxWidth < 620
             ? constraints.maxWidth
             : (constraints.maxWidth - 12) / 2;
-        return Wrap(
-          spacing: 12,
-          runSpacing: 12,
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _indicatorPanel(theme, 'Periode A', periodA, panelWidth),
-            _indicatorPanel(theme, 'Periode B', periodB, panelWidth),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                _indicatorPanel(theme, 'Periode A', periodA, panelWidth),
+                _indicatorPanel(theme, 'Periode B', periodB, panelWidth),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Target vs Hasil Aktual per Satuan',
+              style: TextStyle(
+                color: theme.textPrimary,
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (byUnit.isEmpty)
+              _emptyState(theme, 'Belum ada data satuan monitoring.')
+            else
+              ...byUnit.whereType<Map>().map((raw) {
+                final row = _map(raw);
+                final unit = row['unit']?.toString() ?? 'tanpa satuan';
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: theme.surfaceBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: theme.borderColor),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        unit,
+                        style: TextStyle(
+                          color: theme.textPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'A: ${_number(row['total_target_a']).toStringAsFixed(1)} target / ${_number(row['total_actual_a']).toStringAsFixed(1)} aktual • ${row['avg_achievement_a'] == null ? '-' : '${_number(row['avg_achievement_a']).toStringAsFixed(1)}%'}',
+                        style: TextStyle(color: theme.textSecondary, fontSize: 13),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'B: ${_number(row['total_target_b']).toStringAsFixed(1)} target / ${_number(row['total_actual_b']).toStringAsFixed(1)} aktual • ${row['avg_achievement_b'] == null ? '-' : '${_number(row['avg_achievement_b']).toStringAsFixed(1)}%'}',
+                        style: TextStyle(color: theme.textSecondary, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                );
+              }),
           ],
         );
       },
@@ -424,6 +480,7 @@ class _AdminMonitoringComparisonCardState
       ('Tercapai', indicators['tercapai'] ?? 0),
       ('Belum Tercapai', indicators['belum_tercapai'] ?? 0),
       ('Tidak Tercapai', indicators['tidak_tercapai'] ?? 0),
+      ('Perlu Diperiksa', indicators['perlu_diperiksa'] ?? 0),
       (
         'Rata-rata capaian',
         average == null ? '-' : '${_number(average).toStringAsFixed(1)}%',

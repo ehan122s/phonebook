@@ -297,7 +297,55 @@ Future<void> showReportTypeDialog(
                       style: TextStyle(color: subColor, fontSize: 13.5),
                     ),
                     const SizedBox(height: 18),
-                    ...templates.map((tpl) {
+                    _TypeOption(
+                      icon: Icons.description_outlined,
+                      title: 'Laporan Kegiatan',
+                      subtitle: 'Pilih template laporan kegiatan biasa.',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          builder: (_) => _ActivityTemplatePicker(
+                            templates: templates
+                                .where((tpl) =>
+                                    !(tpl['title'] ?? '')
+                                        .toString()
+                                        .toLowerCase()
+                                        .contains('monitoring'))
+                                .toList(),
+                            onSelect: onSelectType,
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _TypeOption(
+                      icon: Icons.analytics_outlined,
+                      title: 'Laporan Monitoring',
+                      subtitle: 'Isi target, hasil aktual, fakta lapangan, kendala, dan tindak lanjut.',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        onSelectType('Laporan Monitoring');
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Template Laporan Kegiatan',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: subColor,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...templates
+                        .where((tpl) =>
+                            !(tpl['title'] ?? '')
+                                .toString()
+                                .toLowerCase()
+                                .contains('monitoring'))
+                        .map((tpl) {
                       final title = (tpl['title'] ?? 'Laporan Kegiatan')
                           .toString();
                       final desc = (tpl['description'] ?? '').toString();
@@ -439,6 +487,15 @@ Future<void> showReportForm(
   final officerNameCtrl = TextEditingController(
     text: pickMon('officer_name', existing?['pelapor']?.toString() ?? ''),
   );
+  final categoryNameCtrl = TextEditingController(
+    text: pickMon(
+      'category_name',
+      existing?['category_name']?.toString() ?? '',
+    ),
+  );
+  final targetNameCtrl = TextEditingController(text: pickMon('target_name'));
+  final targetNotesCtrl = TextEditingController(text: pickMon('target_notes'));
+  final actualNotesCtrl = TextEditingController(text: pickMon('actual_notes'));
   final existingTargetNum = MonitoringCalculator.parseNumber(
     existing?['target_value'] ?? existingMonitoring['target_value'],
   );
@@ -494,6 +551,12 @@ Future<void> showReportForm(
     customUnitCtrl = TextEditingController(text: rawExistingUnit);
   }
 
+  final rawActualUnit = pickMon(
+    'actual_unit',
+    rawExistingUnit.isNotEmpty ? rawExistingUnit : 'kelompok',
+  );
+  final actualUnitCtrl = TextEditingController(text: rawActualUnit);
+
   DateTime? nextTargetDate = DateTime.tryParse(pickMon('next_target_date'));
 
   Map<String, dynamic> buildMonitoringPayloadMap() {
@@ -512,10 +575,16 @@ Future<void> showReportForm(
       'activity_name': activityNameCtrl.text.trim(),
       'monitoring_period': monitoringPeriodCtrl.text.trim(),
       'officer_name': officerNameCtrl.text.trim(),
+      'category_id': existing?['category_id'],
+      'category_name': categoryNameCtrl.text.trim(),
+      'target_name': targetNameCtrl.text.trim(),
       'target_value': calc.targetValue,
       'target_unit': unit,
       'target_period': targetPeriodCtrl.text.trim(),
+      'target_notes': targetNotesCtrl.text.trim(),
       'actual_value': calc.actualValue,
+      'actual_unit': actualUnitCtrl.text.trim().isEmpty ? unit : actualUnitCtrl.text.trim(),
+      'actual_notes': actualNotesCtrl.text.trim(),
       'achievement_percentage': calc.achievementPercentage,
       'remaining_target': calc.remainingTarget,
       'achievement_status': calc.status,
@@ -1383,13 +1452,23 @@ Future<void> showReportForm(
                                               monitoringPeriodCtrl,
                                           officerNameController:
                                               officerNameCtrl,
+                                          categoryNameController:
+                                              categoryNameCtrl,
+                                          targetNameController:
+                                              targetNameCtrl,
                                           targetValueController:
                                               targetValueCtrl,
                                           targetPeriodController:
                                               targetPeriodCtrl,
+                                          targetNotesController:
+                                              targetNotesCtrl,
                                           customUnitController: customUnitCtrl,
                                           actualValueController:
                                               actualValueCtrl,
+                                          actualUnitController:
+                                              actualUnitCtrl,
+                                          actualNotesController:
+                                              actualNotesCtrl,
                                           fieldFactsController: fieldFactsCtrl,
                                           obstaclesController: obstaclesCtrl,
                                           failureCausesController:
@@ -1403,6 +1482,9 @@ Future<void> showReportForm(
                                           onUnitChanged: (unit) {
                                             setModalState(() {
                                               selectedTargetUnit = unit;
+                                              if (unit != 'Lainnya') {
+                                                actualUnitCtrl.text = unit;
+                                              }
                                             });
                                           },
                                           onPickNextTargetDate:
@@ -5209,7 +5291,7 @@ Future<void> showReportDownloadSheet(
 void showReportDetail(
   BuildContext context, {
   required Map<String, dynamic> laporan,
-  required void Function(String jenisLaporan, {Map<String, dynamic>? existing})
+  void Function(String jenisLaporan, {Map<String, dynamic>? existing})?
   onEdit,
   required void Function(Map<String, dynamic> laporan) onDownload,
   bool isAdmin = false,
@@ -5444,7 +5526,9 @@ void showReportDetail(
                     ),
                     const SizedBox(height: 10),
                   ],
-                  if (!isAdmin && currentStatus == 'Draft') ...[
+                  if (!isAdmin &&
+                      currentStatus == 'Draft' &&
+                      onEdit != null) ...[
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
@@ -6910,6 +6994,49 @@ class _StepTabButton extends StatelessWidget {
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ActivityTemplatePicker extends StatelessWidget {
+  final List<Map<String, dynamic>> templates;
+  final void Function(String jenisLaporan, {Map<String, dynamic>? existing}) onSelect;
+
+  const _ActivityTemplatePicker({
+    required this.templates,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 26),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _DragHandle(),
+            const SizedBox(height: 14),
+            const Text(
+              'Pilih Template Laporan Kegiatan',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 12),
+            ...templates.map((tpl) => _TypeOption(
+                  icon: ReportTemplateManager.iconFromKey(
+                    tpl['iconKey']?.toString(),
+                  ),
+                  title: (tpl['title'] ?? 'Laporan Kegiatan').toString(),
+                  subtitle: (tpl['description'] ?? '').toString(),
+                  onTap: () {
+                    Navigator.pop(context);
+                    onSelect((tpl['title'] ?? 'Laporan Kegiatan').toString());
+                  },
+                )),
           ],
         ),
       ),

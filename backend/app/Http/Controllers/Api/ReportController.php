@@ -547,6 +547,11 @@ class ReportController extends Controller
             'target_unit' => $sourceData['target_unit'] ?? null,
             'target_period' => $sourceData['target_period'] ?? ($sourceData['monitoring_period'] ?? null),
             'actual_value' => $actualVal,
+            'target_name' => $sourceData['target_name'] ?? null,
+            'target_notes' => $sourceData['target_notes'] ?? null,
+            'actual_unit' => $sourceData['actual_unit'] ?? ($sourceData['target_unit'] ?? null),
+            'actual_notes' => $sourceData['actual_notes'] ?? null,
+            'category_name' => $sourceData['category_name'] ?? null,
             'achievement_percentage' => $calc['achievement_percentage'],
             'remaining_target' => $calc['remaining_target'],
             'achievement_status' => $calc['achievement_status'],
@@ -558,7 +563,38 @@ class ReportController extends Controller
             'next_target_date' => !empty($sourceData['next_target_date']) ? $sourceData['next_target_date'] : null,
         ];
 
+        $incomingMonitoringData = isset($sourceData['monitoring_data']) && is_array($sourceData['monitoring_data'])
+            ? $sourceData['monitoring_data']
+            : [];
+        $normalizedMonitoringData = array_merge([
+            'report_type' => 'monitoring',
+            'activity_name' => $monitoringFields['activity_name'],
+            'monitoring_period' => $monitoringFields['monitoring_period'],
+            'officer_name' => $monitoringFields['officer_name'],
+            'target_value' => $monitoringFields['target_value'],
+            'target_unit' => $monitoringFields['target_unit'],
+            'target_period' => $monitoringFields['target_period'],
+            'actual_value' => $monitoringFields['actual_value'],
+            'target_name' => $sourceData['target_name'] ?? null,
+            'target_notes' => $sourceData['target_notes'] ?? null,
+            'actual_unit' => $sourceData['actual_unit'] ?? $monitoringFields['target_unit'],
+            'actual_notes' => $sourceData['actual_notes'] ?? null,
+            'category_name' => $sourceData['category_name'] ?? null,
+            'achievement_percentage' => $monitoringFields['achievement_percentage'],
+            'remaining_target' => $monitoringFields['remaining_target'],
+            'achievement_status' => $monitoringFields['achievement_status'],
+        ], $incomingMonitoringData);
+        $monitoringFields['monitoring_data'] = $normalizedMonitoringData;
+
         if (isset($sourceData['monitoring_data']) && is_array($sourceData['monitoring_data'])) {
+            $existingMonitoringData = is_array($basePayload['monitoring_data'] ?? null)
+                ? $basePayload['monitoring_data']
+                : ($isUpdate && $sourceData['monitoring_data'] ? $sourceData['monitoring_data'] : []);
+            $monitoringFields['monitoring_data'] = array_merge(
+                $existingMonitoringData,
+                $sourceData['monitoring_data']
+            );
+        } elseif ($isUpdate && isset($sourceData['monitoring_data']) && $sourceData['monitoring_data'] !== null) {
             $monitoringFields['monitoring_data'] = $sourceData['monitoring_data'];
         }
 

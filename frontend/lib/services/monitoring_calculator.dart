@@ -191,10 +191,16 @@ class MonitoringCalculator {
       'activity_name',
       'monitoring_period',
       'officer_name',
+      'target_name',
+      'target_notes',
       'target_value',
       'target_unit',
+      'actual_unit',
       'target_period',
       'actual_value',
+      'actual_notes',
+      'category_id',
+      'category_name',
       'achievement_percentage',
       'remaining_target',
       'achievement_status',
@@ -236,6 +242,11 @@ class MonitoringCalculator {
     final officerName = pick(['officer_name', 'pelapor']);
     final targetPeriod = pick(['target_period']);
     final targetUnit = pick(['target_unit'], 'satuan');
+    final actualUnit = pick(['actual_unit'], targetUnit);
+    final targetName = pick(['target_name']);
+    final targetNotes = pick(['target_notes']);
+    final actualNotes = pick(['actual_notes']);
+    final categoryName = pick(['category_name']);
 
     final calc = calculate(
       target: data['target_value'] ?? extracted['target_value'],
@@ -277,6 +288,7 @@ class MonitoringCalculator {
       '1. Identitas Kegiatan\n'
           '- Judul Monitoring: $title\n'
           '- Kegiatan Dimonitor: $activityName\n'
+          '- Kategori: $categoryName\n'
           '- Lokasi: $location\n'
           '- Tanggal Monitoring: $activityDate\n'
           '- Petugas / Pelaksana: $officerName',
@@ -284,7 +296,8 @@ class MonitoringCalculator {
           '- Periode Monitoring: $monitoringPeriod\n'
           '- Periode Target: $targetPeriod',
       '3. Target Direncanakan\n${calc.formattedTarget}',
-      '4. Hasil Aktual\n${calc.formattedActual}',
+      '4. Nama & Keterangan Target\n- Nama target: $targetName\n- Keterangan: $targetNotes',
+      '5. Hasil Aktual\n${actualUnit.isNotEmpty ? '${actualNotes.isNotEmpty ? actualNotes : ''}${actualNotes.isNotEmpty ? '\n' : ''}' : ''}${MonitoringCalculator.formatNumber(calc.actualValue)}${actualUnit.isNotEmpty ? ' $actualUnit' : ''}\n- Keterangan hasil: $actualNotes',
       '5. Perbandingan Target & Hasil\n${buildComparisonSummary(calc)}',
       '6. Persentase Capaian\n${calc.formattedPercentage} (${calc.status})',
       '7. Sisa Target\n${calc.formattedRemaining}',

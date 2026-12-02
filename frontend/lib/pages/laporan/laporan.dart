@@ -17,6 +17,7 @@ import '../../widgets/laporan/laporan_tab_bar.dart';
 import '../../widgets/laporan/report_card.dart';
 import '../../widgets/laporan/report_dialogs.dart';
 import '../../widgets/laporan/report_templates.dart';
+import '../../widgets/laporan/user_monitoring_comparison_card.dart';
 
 /// Main page for managing field reports (User) and report templates + monitoring (Admin).
 class LaporanPage extends StatefulWidget {
@@ -1311,6 +1312,8 @@ class _LaporanPageState extends State<LaporanPage> {
 
     final jenisFilters = <String>[
       'Semua',
+      'Laporan Monitoring',
+      'Laporan Kegiatan',
       ..._templatesList
           .map((t) => (t['title'] ?? '').toString())
           .where((s) => s.isNotEmpty),
@@ -1319,7 +1322,19 @@ class _LaporanPageState extends State<LaporanPage> {
     final filtered = _laporanList.where((item) {
       if (_adminFilterJenis != 'Semua') {
         final itemJenis = (item['jenis'] ?? '').toString().toLowerCase();
-        if (!itemJenis.contains(_adminFilterJenis.toLowerCase()) &&
+        final isMonitoring = MonitoringCalculator.isMonitoringReportType(
+          item['jenis']?.toString(),
+          item['report_type']?.toString(),
+        );
+        if (_adminFilterJenis == 'Laporan Monitoring' && !isMonitoring) {
+          return false;
+        }
+        if (_adminFilterJenis == 'Laporan Kegiatan' && isMonitoring) {
+          return false;
+        }
+        if (!const ['Laporan Monitoring', 'Laporan Kegiatan']
+            .contains(_adminFilterJenis) &&
+            !itemJenis.contains(_adminFilterJenis.toLowerCase()) &&
             !_adminFilterJenis.toLowerCase().contains(itemJenis)) {
           return false;
         }
@@ -1540,7 +1555,6 @@ class _LaporanPageState extends State<LaporanPage> {
           onView: () => showReportDetail(
             context,
             laporan: laporan,
-            onEdit: _openReportForm,
             onDownload: _downloadReport,
             isAdmin: true,
             onUpdateStatus: _updateMonitoredReportStatus,
@@ -1548,7 +1562,6 @@ class _LaporanPageState extends State<LaporanPage> {
           onEdit: () => showReportDetail(
             context,
             laporan: laporan,
-            onEdit: _openReportForm,
             onDownload: _downloadReport,
             isAdmin: true,
             onUpdateStatus: _updateMonitoredReportStatus,
@@ -1580,6 +1593,8 @@ class _LaporanPageState extends State<LaporanPage> {
             onTap: () =>
                 showReportTypeDialog(context, onSelectType: _openReportForm),
           ),
+          const SizedBox(height: 18),
+          UserMonitoringComparisonCard(reports: _laporanList),
           const SizedBox(height: 28),
           Column(
             key: _arsipSectionKey,
