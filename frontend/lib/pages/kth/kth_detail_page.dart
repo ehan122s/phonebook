@@ -7,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../services/kth_service.dart';
+import 'kth_attendance_page.dart';
 import 'kth_document_scanner_page.dart';
 import 'kth_form_page.dart';
 
@@ -24,6 +25,8 @@ class _KthDetailPageState extends State<KthDetailPage> {
 
   late Map<String, dynamic> _kth;
   List<Map<String, dynamic>> _legalitasDocs = [];
+  List<Map<String, dynamic>> _members = [];
+  final TextEditingController _memberSearchCtrl = TextEditingController();
   bool _isLoadingDetail = true;
   bool _isUploading = false;
   String? _errorMsg;
@@ -44,6 +47,12 @@ class _KthDetailPageState extends State<KthDetailPage> {
     _refreshDetail();
   }
 
+  @override
+  void dispose() {
+    _memberSearchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _refreshDetail() async {
     final id = _kthId;
     if (id == null) {
@@ -57,12 +66,16 @@ class _KthDetailPageState extends State<KthDetailPage> {
     });
 
     try {
-      final detail = await KthService.fetchKthDetail(id);
-      final docs = await KthService.fetchLegalitasDocuments(id);
+      final results = await Future.wait([
+        KthService.fetchKthDetail(id),
+        KthService.fetchLegalitasDocuments(id),
+        KthService.fetchMembers(id),
+      ]);
       if (!mounted) return;
       setState(() {
-        _kth = detail;
-        _legalitasDocs = docs;
+        _kth = results[0] as Map<String, dynamic>;
+        _legalitasDocs = results[1] as List<Map<String, dynamic>>;
+        _members = results[2] as List<Map<String, dynamic>>;
         _isLoadingDetail = false;
       });
     } catch (e) {
@@ -588,6 +601,183 @@ class _KthDetailPageState extends State<KthDetailPage> {
     }
   }
 
+  Future<void> _showMemberDialog({Map<String, dynamic>? existingMember}) async {
+    final kthId = _kthId;
+    if (kthId == null) return;
+    final isEdit = existingMember != null;
+
+    final namaCtrl = TextEditingController(
+      text: (existingMember?['nama_lengkap'] ?? '').toString(),
+    );
+    final nomorCtrl = TextEditingController(
+      text: (existingMember?['nomor_anggota'] ?? '').toString(),
+    );
+    final telpCtrl = TextEditingController(
+      text: (existingMember?['no_telepon'] ?? '').toString(),
+    );
+    final alamatCtrl = TextEditingController(
+      text: (existingMember?['alamat'] ?? '').toString(),
+    );
+
+    const jabatanOpts = ['Ketua', 'Sekretaris', 'Bendahara', 'Anggota'];
+    String jabatan = jabatanOpts.contains(existingMember?['jabatan'])
+        ? existingMember!['jabatan'].toString()
+        : 'Anggota';
+    bool isActive = existingMember?['is_active'] != false;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(isEdit ? 'Edit Anggota KTH' : 'Tambah Anggota KTH'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: namaCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Lengkap *',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: nomorCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Nomor Anggota (opsional)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: jabatan,
+                  decoration: const InputDecoration(
+                    labelText: 'Jabatan dalam Kelompok',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: jabatanOpts
+                      .map((j) => DropdownMenuItem(value: j, child: Text(j)))
+                      .toList(),
+                  onChanged: (v) => setDlg(() => jabatan = v ?? 'Anggota'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: telpCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Nomor Telepon (opsional)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: alamatCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Alamat (opsional)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Anggota Aktif'),
+                  value: isActive,
+                  activeThumbColor: _primary,
+                  onChanged: (v) => setDlg(() => isActive = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (namaCtrl.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('Nama lengkap anggota wajib diisi.')),
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _primary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true || !mounted) return;
+    try {
+      await KthService.saveMember(
+        kthId,
+        {
+          'nama_lengkap': namaCtrl.text.trim(),
+          'nomor_anggota': nomorCtrl.text.trim().isEmpty ? null : nomorCtrl.text.trim(),
+          'jabatan': jabatan,
+          'no_telepon': telpCtrl.text.trim().isEmpty ? null : telpCtrl.text.trim(),
+          'alamat': alamatCtrl.text.trim().isEmpty ? null : alamatCtrl.text.trim(),
+          'is_active': isActive,
+        },
+        memberId: isEdit ? int.parse(existingMember['id'].toString()) : null,
+      );
+      await _refreshDetail();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteMember(Map<String, dynamic> member) async {
+    final id = int.tryParse((member['id'] ?? '').toString());
+    if (id == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Anggota KTH?'),
+        content: Text(
+          'Hapus "${member['nama_lengkap']}" dari daftar anggota? Riwayat absensi lama tetap tersimpan.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Hapus', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await KthService.deleteMember(id);
+      await _refreshDetail();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    }
+  }
+
   Widget _infoRow(String label, dynamic value) {
     final str = (value ?? '').toString().trim();
     if (str.isEmpty || str == 'null') return const SizedBox.shrink();
@@ -643,9 +833,6 @@ class _KthDetailPageState extends State<KthDetailPage> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final anggotaList = (_kth['daftar_anggota'] is List)
-        ? (_kth['daftar_anggota'] as List).map((e) => e.toString()).join(', ')
-        : '';
 
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF121814) : const Color(0xFFF7F9F6),
@@ -688,40 +875,173 @@ class _KthDetailPageState extends State<KthDetailPage> {
               _infoRow('Status KTH', _kth['status_kth']),
               _infoRow('Jenis / Kelas', _kth['kategori_kelompok']),
               _infoRow('Status Legalitas', _kth['status_legalitas']),
-            ]),
-
-            // 2. Pengurus dan Anggota
-            _sectionBox('2. Pengurus dan Anggota', Icons.badge_outlined, [
               _infoRow('Ketua KTH', _kth['ketua']),
               _infoRow('Sekretaris', _kth['sekretaris']),
               _infoRow('Bendahara', _kth['bendahara']),
-              _infoRow('Jumlah Anggota', _kth['jumlah_anggota'] != null ? '${_kth['jumlah_anggota']} orang' : null),
-              _infoRow('Daftar Anggota', anggotaList),
-            ]),
-
-            // 3. Lokasi dan Kegiatan
-            _sectionBox('3. Lokasi dan Kegiatan', Icons.park_outlined, [
-              _infoRow('Provinsi', _kth['provinsi']),
-              _infoRow('Kabupaten / Kota', _kth['kabupaten_kota']),
-              _infoRow('Kecamatan', _kth['kecamatan']),
-              _infoRow('Desa / Kelurahan', _kth['desa_kelurahan']),
-              _infoRow('Alamat Lengkap', _kth['alamat_lengkap']),
-              _infoRow(
-                'Koordinat',
-                (_kth['latitude'] != null && _kth['longitude'] != null)
-                    ? '${_kth['latitude']}, ${_kth['longitude']}'
-                    : null,
-              ),
+              _infoRow('Desa / Kecamatan', [
+                _kth['desa_kelurahan'],
+                _kth['kecamatan'],
+                _kth['kabupaten_kota'],
+              ].where((e) => e != null && e.toString().trim().isNotEmpty).join(', ')),
+              _infoRow('Alamat', _kth['alamat_lengkap']),
               _infoRow('Bidang Kegiatan', _kth['bidang_kegiatan']),
               _infoRow('Jenis Usaha', _kth['jenis_usaha']),
-              _infoRow('Potensi Kelompok', _kth['potensi_kelompok']),
               _infoRow(
                 'Luas Wilayah',
                 _kth['luas_wilayah'] != null
                     ? '${_kth['luas_wilayah']} ${_kth['satuan_luas'] ?? 'Ha'}'
                     : null,
               ),
-              _infoRow('Deskripsi Kegiatan', _kth['deskripsi_kegiatan']),
+            ]),
+
+            // 2. Anggota KTH (CRUD & Pencarian)
+            _sectionBox('2. Anggota KTH (${_members.length})', Icons.people_outline_rounded, [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _memberSearchCtrl,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Cari nama anggota...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: _kthId == null ? null : () => _showMemberDialog(),
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                    label: const Text('Tambah'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _primary,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Builder(
+                builder: (_) {
+                  final q = _memberSearchCtrl.text.trim().toLowerCase();
+                  final filteredMembers = q.isEmpty
+                      ? _members
+                      : _members.where((m) {
+                          final n = (m['nama_lengkap'] ?? '').toString().toLowerCase();
+                          final j = (m['jabatan'] ?? '').toString().toLowerCase();
+                          return n.contains(q) || j.contains(q);
+                        }).toList();
+
+                  if (filteredMembers.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Belum ada anggota KTH terdaftar. Tekan "Tambah" untuk mendaftarkan pengurus & anggota.',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    );
+                  }
+
+                  return Column(
+                    children: filteredMembers.map((m) {
+                      final active = m['is_active'] != false;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF162019) : const Color(0xFFF6FAF6),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isDark ? const Color(0xFF2B3B30) : const Color(0xFFD9E5D8),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          (m['nama_lengkap'] ?? '').toString(),
+                                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      if (!active)
+                                        const Text(
+                                          '(Nonaktif)',
+                                          style: TextStyle(fontSize: 11, color: Colors.red),
+                                        ),
+                                    ],
+                                  ),
+                                  Text(
+                                    '${m['jabatan'] ?? 'Anggota'}'
+                                    '${(m['nomor_anggota'] ?? '').toString().isNotEmpty ? ' • No: ${m['nomor_anggota']}' : ''}',
+                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Edit Anggota',
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              onPressed: () => _showMemberDialog(existingMember: m),
+                            ),
+                            IconButton(
+                              tooltip: 'Hapus Anggota',
+                              icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                              onPressed: () => _deleteMember(m),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
+            ]),
+
+            // 3. Absensi Anggota KTH
+            _sectionBox('3. Absensi Anggota', Icons.fact_check_outlined, [
+              Text(
+                'Catat kehadiran rapat, penyuluhan, atau kegiatan kelompok berdasarkan daftar anggota aktif (${_kth['attendances_count'] ?? 0} riwayat).',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _kthId == null
+                      ? null
+                      : () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => KthAttendancePage(
+                                kthId: _kthId!,
+                                kthName: (_kth['nama_kth'] ?? 'KTH').toString(),
+                              ),
+                            ),
+                          );
+                          if (mounted) _refreshDetail();
+                        },
+                  icon: const Icon(Icons.fact_check_rounded, size: 20),
+                  label: const Text(
+                    'Absensi Anggota',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                ),
+              ),
             ]),
 
             // 4. Folder Legalitas KTH & Scan Legalitas

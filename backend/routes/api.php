@@ -19,6 +19,8 @@ use App\Http\Controllers\Api\AppUpdateController;
 use App\Http\Controllers\Api\AiAgentController;
 use App\Http\Controllers\Api\KthController;
 use App\Http\Controllers\Api\KthLegalitasController;
+use App\Http\Controllers\Api\KthMemberController;
+use App\Http\Controllers\Api\KthAttendanceController;
 
 Route::get('/test', function () {
     return response()->json([
@@ -231,4 +233,15 @@ Route::middleware('auth.api')->group(function () {
     Route::post('/kth-legalitas/{id}/replace-file', [KthLegalitasController::class, 'replaceFile']);
     Route::get('/kth-legalitas/{id}/download', [KthLegalitasController::class, 'download']);
     Route::delete('/kth-legalitas/{id}', [KthLegalitasController::class, 'destroy']);
+
+    Route::get('/kths/{kthId}/members', [KthMemberController::class, 'index']);
+    Route::post('/kths/{kthId}/members', [KthMemberController::class, 'store']);
+    Route::put('/kth-members/{id}', [KthMemberController::class, 'update']);
+    Route::delete('/kth-members/{id}', [KthMemberController::class, 'destroy']);
+
+    Route::get('/kths/{kthId}/attendances', [KthAttendanceController::class, 'index']);
+    Route::post('/kths/{kthId}/attendances', [KthAttendanceController::class, 'store']);
+    Route::get('/kth-attendances/{id}', [KthAttendanceController::class, 'show']);
+    Route::put('/kth-attendances/{id}', [KthAttendanceController::class, 'update']);
+    Route::delete('/kth-attendances/{id}', [KthAttendanceController::class, 'destroy']);
 });

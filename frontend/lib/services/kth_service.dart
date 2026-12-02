@@ -590,4 +590,175 @@ class KthService {
         0;
     return r1 + r2;
   }
+
+  // ==================== ANGGOTA KTH ====================
+
+  static Future<List<Map<String, dynamic>>> fetchMembers(
+    int kthId, {
+    String search = '',
+    bool activeOnly = false,
+  }) async {
+    final auth = await _authContext();
+    final qp = <String, String>{};
+    if (search.trim().isNotEmpty) qp['search'] = search.trim();
+    if (activeOnly) qp['active_only'] = '1';
+
+    final uri = Uri.parse(ApiConstants.kthMembersUrl(kthId)).replace(
+      queryParameters: qp.isNotEmpty ? qp : null,
+    );
+    final res = await http
+        .get(
+          uri,
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer ${auth.token}',
+          },
+        )
+        .timeout(_timeout);
+
+    if (res.statusCode != 200) {
+      throw Exception(_extractError(res, 'Gagal memuat daftar anggota KTH.'));
+    }
+    final decoded = jsonDecode(res.body);
+    return (decoded['data'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  static Future<Map<String, dynamic>> saveMember(
+    int kthId,
+    Map<String, dynamic> payload, {
+    int? memberId,
+  }) async {
+    final auth = await _authContext();
+    final uri = memberId != null
+        ? Uri.parse(ApiConstants.kthMemberDetailUrl(memberId))
+        : Uri.parse(ApiConstants.kthMembersUrl(kthId));
+    final headers = {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ${auth.token}',
+    };
+    final res = memberId != null
+        ? await http.put(uri, headers: headers, body: jsonEncode(payload)).timeout(_timeout)
+        : await http.post(uri, headers: headers, body: jsonEncode(payload)).timeout(_timeout);
+
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception(_extractError(res, 'Gagal menyimpan data anggota KTH.'));
+    }
+    final decoded = jsonDecode(res.body);
+    return Map<String, dynamic>.from(decoded['data'] as Map);
+  }
+
+  static Future<void> deleteMember(int memberId) async {
+    final auth = await _authContext();
+    final res = await http
+        .delete(
+          Uri.parse(ApiConstants.kthMemberDetailUrl(memberId)),
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer ${auth.token}',
+          },
+        )
+        .timeout(_timeout);
+    if (res.statusCode != 200) {
+      throw Exception(_extractError(res, 'Gagal menghapus anggota KTH.'));
+    }
+  }
+
+  // ==================== ABSENSI ANGGOTA KTH ====================
+
+  static Future<List<Map<String, dynamic>>> fetchAttendances(
+    int kthId, {
+    String search = '',
+    String tanggal = '',
+  }) async {
+    final auth = await _authContext();
+    final qp = <String, String>{};
+    if (search.trim().isNotEmpty) qp['search'] = search.trim();
+    if (tanggal.trim().isNotEmpty) qp['tanggal'] = tanggal.trim();
+
+    final uri = Uri.parse(ApiConstants.kthAttendancesUrl(kthId)).replace(
+      queryParameters: qp.isNotEmpty ? qp : null,
+    );
+    final res = await http
+        .get(
+          uri,
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer ${auth.token}',
+          },
+        )
+        .timeout(_timeout);
+
+    if (res.statusCode != 200) {
+      throw Exception(_extractError(res, 'Gagal memuat riwayat absensi KTH.'));
+    }
+    final decoded = jsonDecode(res.body);
+    return (decoded['data'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  static Future<Map<String, dynamic>> fetchAttendanceDetail(int attendanceId) async {
+    final auth = await _authContext();
+    final res = await http
+        .get(
+          Uri.parse(ApiConstants.kthAttendanceDetailUrl(attendanceId)),
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer ${auth.token}',
+          },
+        )
+        .timeout(_timeout);
+
+    if (res.statusCode != 200) {
+      throw Exception(_extractError(res, 'Gagal memuat detail absensi.'));
+    }
+    final decoded = jsonDecode(res.body);
+    return Map<String, dynamic>.from(decoded['data'] as Map);
+  }
+
+  static Future<Map<String, dynamic>> saveAttendance(
+    int kthId,
+    Map<String, dynamic> payload, {
+    int? attendanceId,
+  }) async {
+    final auth = await _authContext();
+    final uri = attendanceId != null
+        ? Uri.parse(ApiConstants.kthAttendanceDetailUrl(attendanceId))
+        : Uri.parse(ApiConstants.kthAttendancesUrl(kthId));
+    final headers = {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ${auth.token}',
+    };
+    final res = attendanceId != null
+        ? await http.put(uri, headers: headers, body: jsonEncode(payload)).timeout(_timeout)
+        : await http.post(uri, headers: headers, body: jsonEncode(payload)).timeout(_timeout);
+
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception(_extractError(res, 'Gagal menyimpan absensi kegiatan KTH.'));
+    }
+    final decoded = jsonDecode(res.body);
+    return Map<String, dynamic>.from(decoded['data'] as Map);
+  }
+
+  static Future<void> deleteAttendance(int attendanceId) async {
+    final auth = await _authContext();
+    final res = await http
+        .delete(
+          Uri.parse(ApiConstants.kthAttendanceDetailUrl(attendanceId)),
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer ${auth.token}',
+          },
+        )
+        .timeout(_timeout);
+    if (res.statusCode != 200) {
+      throw Exception(_extractError(res, 'Gagal menghapus riwayat absensi.'));
+    }
+  }
 }

@@ -25,7 +25,7 @@ class KthController extends Controller
             return response()->json(['success' => false, 'message' => 'Sesi login tidak valid.'], 401);
         }
 
-        $query = Kth::query()->withCount('legalitasDocuments');
+        $query = Kth::query()->withCount(['legalitasDocuments', 'members', 'attendances']);
         if (!$this->isAdmin($user)) {
             $query->where('user_id', $user->id);
         }
@@ -82,8 +82,10 @@ class KthController extends Controller
             return response()->json(['success' => false, 'message' => 'Sesi login tidak valid.'], 401);
         }
 
-        $query = Kth::with(['legalitasDocuments' => fn ($q) => $q->orderByDesc('created_at')])
-            ->withCount('legalitasDocuments');
+        $query = Kth::with([
+            'legalitasDocuments' => fn ($q) => $q->orderByDesc('created_at'),
+            'members' => fn ($q) => $q->orderByDesc('is_active')->orderBy('nama_lengkap'),
+        ])->withCount(['legalitasDocuments', 'members', 'attendances']);
 
         if (!$this->isAdmin($user)) {
             $query->where('user_id', $user->id);

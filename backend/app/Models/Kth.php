@@ -60,4 +60,14 @@ class Kth extends Model
     {
         return $this->hasMany(KthLegalitasDocument::class, 'kth_id');
     }
+
+    public function members()
+    {
+        return $this->hasMany(KthMember::class, 'kth_id');
+    }
+
+    public function attendances()
+    {
+        return $this->hasMany(KthAttendance::class, 'kth_id');
+    }
 }

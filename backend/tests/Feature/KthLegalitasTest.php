@@ -167,4 +167,105 @@ class KthLegalitasTest extends TestCase
         Storage::disk('local')->assertMissing($newPath);
         $this->assertNull(KthLegalitasDocument::find($docId));
     }
+
+    public function test_kth_members_and_attendance_crud_summary_isolation_and_snapshot(): void
+    {
+        Sanctum::actingAs($this->userA);
+
+        $kthA = Kth::create(['user_id' => $this->userA->id, 'nama_kth' => 'KTH A']);
+        $kthB = Kth::create(['user_id' => $this->userA->id, 'nama_kth' => 'KTH B']);
+
+        // 1. Tambah anggota pada KTH A dan KTH B
+        $m1 = $this->postJson("/api/kths/{$kthA->id}/members", [
+            'nama_lengkap' => 'Asep Sunandar',
+            'nomor_anggota' => 'ANG-01',
+            'jabatan' => 'Ketua',
+            'is_active' => true,
+        ])->assertStatus(201)->json('data');
+
+        $m2 = $this->postJson("/api/kths/{$kthA->id}/members", [
+            'nama_lengkap' => 'Budi Hartono',
+            'nomor_anggota' => 'ANG-02',
+            'jabatan' => 'Sekretaris',
+            'is_active' => true,
+        ])->assertStatus(201)->json('data');
+
+        $mB = $this->postJson("/api/kths/{$kthB->id}/members", [
+            'nama_lengkap' => 'Candra Wijaya',
+            'jabatan' => 'Anggota',
+        ])->assertStatus(201)->json('data');
+
+        // Pencarian anggota
+        $this->getJson("/api/kths/{$kthA->id}/members?search=asep")
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data');
+
+        // 2. Tolak spoofing anggota KTH B saat membuat absensi KTH A
+        $this->postJson("/api/kths/{$kthA->id}/attendances", [
+            'nama_kegiatan' => 'Rapat Cross KTH',
+            'tanggal_kegiatan' => '2026-12-02',
+            'details' => [
+                ['member_id' => $mB['id'], 'status_kehadiran' => 'hadir'],
+            ],
+        ])->assertStatus(422);
+
+        // 3. Buat absensi KTH A sebagai draft (1 anggota belum diabsen -> is_complete=false)
+        $attRes = $this->postJson("/api/kths/{$kthA->id}/attendances", [
+            'nama_kegiatan' => 'Rapat Bulanan KTH A',
+            'tanggal_kegiatan' => '2026-12-02',
+            'waktu_kegiatan' => '09:00',
+            'lokasi_kegiatan' => 'Balai Desa',
+            'status_absensi' => 'draft',
+            'details' => [
+                ['member_id' => $m1['id'], 'status_kehadiran' => 'hadir'],
+                ['member_id' => $m2['id'], 'status_kehadiran' => null],
+            ],
+        ]);
+        $attRes->assertStatus(201)
+            ->assertJsonPath('data.summary.total_anggota', 2)
+            ->assertJsonPath('data.summary.hadir', 1)
+            ->assertJsonPath('data.summary.belum_diabsen', 1)
+            ->assertJsonPath('data.summary.is_complete', false);
+
+        $attId = (int) $attRes->json('data.id');
+
+        // KTH B tidak boleh melihat absensi KTH A
+        $this->getJson("/api/kths/{$kthB->id}/attendances")
+            ->assertStatus(200)
+            ->assertJsonCount(0, 'data');
+
+        // 4. Edit absensi dan finalisasi
+        $this->putJson("/api/kth-attendances/{$attId}", [
+            'status_absensi' => 'final',
+            'details' => [
+                ['member_id' => $m1['id'], 'status_kehadiran' => 'hadir'],
+                ['member_id' => $m2['id'], 'status_kehadiran' => 'izin', 'catatan' => 'Acara keluarga'],
+            ],
+        ])->assertStatus(200)
+            ->assertJsonPath('data.summary.hadir', 1)
+            ->assertJsonPath('data.summary.izin', 1)
+            ->assertJsonPath('data.summary.belum_diabsen', 0)
+            ->assertJsonPath('data.summary.is_complete', true);
+
+        // Setelah final tidak bisa diedit lagi
+        $this->putJson("/api/kth-attendances/{$attId}", [
+            'nama_kegiatan' => 'Diubah setelah final',
+        ])->assertStatus(422);
+
+        // 5. Nonaktifkan / hapus anggota -> riwayat absensi lama tetap dapat dibaca
+        $this->putJson("/api/kth-members/{$m2['id']}", ['is_active' => false])->assertStatus(200);
+        $this->deleteJson("/api/kth-members/{$m1['id']}")->assertStatus(200);
+
+        $detailAfterMemberDelete = $this->getJson("/api/kth-attendances/{$attId}");
+        $detailAfterMemberDelete->assertStatus(200)
+            ->assertJsonCount(2, 'data.details')
+            ->assertJsonPath('data.summary.hadir', 1)
+            ->assertJsonPath('data.summary.izin', 1);
+
+        // 6. User B tidak boleh akses anggota & absensi KTH A
+        Sanctum::actingAs($this->userB);
+        $this->getJson("/api/kths/{$kthA->id}/members")->assertStatus(404);
+        $this->getJson("/api/kths/{$kthA->id}/attendances")->assertStatus(404);
+        $this->getJson("/api/kth-attendances/{$attId}")->assertStatus(404);
+    }
 }
