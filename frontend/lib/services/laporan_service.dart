@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/api_constants.dart';
 import '../constants/laporan_constants.dart';
@@ -265,22 +266,32 @@ class LaporanService {
       final reportLng = report['longitude']?.toString() ?? '';
       final rawReportType = report['report_type']?.toString() ?? 'standard';
       final rawCategoryName = report['category']?['name']?.toString();
+      final rawTemplateName = report['template']?['name']?.toString();
       final bool isMonitoring = MonitoringCalculator.isMonitoringReportType(
-        rawCategoryName,
+        rawTemplateName ?? rawCategoryName,
         rawReportType,
       );
       final Map<String, dynamic> monitoringData =
           MonitoringCalculator.extractMonitoringMap(
             Map<String, dynamic>.from(report),
           );
+      final Map<String, dynamic> dynamicData = (report['dynamic_data'] is Map)
+          ? Map<String, dynamic>.from(report['dynamic_data'] as Map)
+          : <String, dynamic>{};
 
       return {
         'id': report['id'],
+        'user_id': report['user_id'],
+        'report_template_id': report['report_template_id'],
         'judul': report['title'] ?? 'Laporan tanpa judul',
         'jenis': isMonitoring
             ? 'Laporan Monitoring'
-            : (rawCategoryName ?? 'Laporan Kegiatan'),
+            : (rawTemplateName ??
+                  (rawReportType != 'standard' && rawReportType.isNotEmpty
+                      ? rawReportType
+                      : (rawCategoryName ?? 'Laporan Kegiatan'))),
         'report_type': isMonitoring ? 'monitoring' : rawReportType,
+        'dynamic_data': dynamicData,
         'pelapor': report['user']?['name'],
         'tanggal': LaporanDateUtils.formatApiDate(activityDate),
         'tanggalApi': activityDate,
@@ -701,6 +712,15 @@ class LaporanService {
       payload['report_type']?.toString(),
     );
 
+    final prefs = await SharedPreferences.getInstance();
+    final accountKey = (payload['account_key'] ??
+            prefs.getString('email') ??
+            prefs.get('user_id')?.toString() ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+
     final data = <String, dynamic>{
       'title': payload['title'],
       'activity_date': payload['activity_date'],
@@ -711,9 +731,14 @@ class LaporanService {
       'longitude': payload['longitude'],
       'category_id': payload['category_id'],
       'status': payload['status'] ?? 'draft',
+      'account_key': accountKey,
+      'report_template_id': payload['report_template_id'],
       'jenis_laporan': jenisLaporan,
       'report_type': isMonitoring ? 'monitoring' : (payload['report_type'] ?? 'standard'),
       'monitoring_data': monitoringMap.isNotEmpty ? jsonEncode(monitoringMap) : null,
+      'dynamic_data': (payload['dynamic_data'] is Map)
+          ? jsonEncode(payload['dynamic_data'])
+          : null,
       'sync_status': 'pending',
       'photo_path': localPhotoPath ?? photoBase64,
       'photo_base64': photoBase64,

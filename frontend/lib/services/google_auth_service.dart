@@ -12,6 +12,7 @@ import '../constants/api_constants.dart';
 import '../pages/admin/admin_page.dart';
 import '../pages/home/home.dart';
 import 'desktop_oauth.dart';
+import 'laporan_service.dart';
 
 class GoogleAuthService {
   static String get baseUrl => ApiConstants.baseUrl;
@@ -33,6 +34,7 @@ class GoogleAuthService {
 
   /// Memutuskan sesi akun Google lokal & sesi Supabase Auth (agar pengguna dapat berganti akun saat login berikutnya)
   static Future<void> signOut() async {
+    LaporanService.clearCache();
     try {
       if (_isSupabaseReady) {
         await supa.Supabase.instance.client.auth.signOut();
@@ -969,6 +971,7 @@ class GoogleAuthService {
         : (jabatan.isNotEmpty ? jabatan : wilayah);
 
     await prefs.setString('token', token);
+    LaporanService.clearCache();
     await prefs.setString('name', name);
     await prefs.setString('email', email);
     await prefs.setString('role', resolvedRole);

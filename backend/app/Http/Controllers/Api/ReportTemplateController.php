@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Report;
 use App\Models\ReportTemplate;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 
 class ReportTemplateController extends Controller
 {
@@ -303,11 +306,143 @@ class ReportTemplateController extends Controller
         ];
     }
 
+    private function isAdmin(?User $user): bool
+    {
+        return $user !== null && strtolower((string) ($user->role ?? 'user')) === 'admin';
+    }
+
+    /**
+     * Normalisasi konfigurasi field dinamis (urutan, tipe input, wajib/opsional, status aktif, dan opsi dropdown).
+     *
+     * @param  array<int, mixed>  $rawFields
+     * @return array{fields: array<int, array<string, mixed>>, placeholders: array<int, string>}
+     */
+    private function normalizeFieldsConfig(array $rawFields): array
+    {
+        $allowedTypes = ['text', 'textarea', 'number', 'date', 'time', 'dropdown', 'checkbox', 'location', 'photo', 'file'];
+        $aliases = [
+            'paragraph' => 'textarea',
+            'long_text' => 'textarea',
+            'select' => 'dropdown',
+            'choice' => 'dropdown',
+            'bool' => 'checkbox',
+            'boolean' => 'checkbox',
+            'gps' => 'location',
+            'image' => 'photo',
+            'document' => 'file',
+        ];
+
+        $normalized = [];
+        foreach ($rawFields as $idx => $item) {
+            if (is_string($item)) {
+                $label = trim($item);
+                if ($label === '') {
+                    continue;
+                }
+                $id = Str::slug($label, '_') ?: 'field_' . ($idx + 1);
+                $normalized[] = [
+                    'id' => $id,
+                    'name' => $id,
+                    'label' => $label,
+                    'type' => 'text',
+                    'placeholder' => 'Isi ' . strtolower($label) . '...',
+                    'description' => '',
+                    'required' => true,
+                    'order' => $idx + 1,
+                    'options' => [],
+                    'is_active' => true,
+                ];
+                continue;
+            }
+
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $label = trim((string) ($item['label'] ?? $item['name'] ?? ''));
+            if ($label === '') {
+                continue;
+            }
+
+            $rawType = strtolower(trim((string) ($item['type'] ?? 'text')));
+            $type = $aliases[$rawType] ?? $rawType;
+            if (!in_array($type, $allowedTypes, true)) {
+                $type = 'text';
+            }
+
+            $rawId = trim((string) ($item['id'] ?? $item['name'] ?? ''));
+            $id = $rawId !== '' ? Str::slug($rawId, '_') : (Str::slug($label, '_') ?: 'field_' . ($idx + 1));
+
+            $options = [];
+            if ($type === 'dropdown' && isset($item['options']) && is_array($item['options'])) {
+                foreach ($item['options'] as $opt) {
+                    $optStr = trim((string) $opt);
+                    if ($optStr !== '') {
+                        $options[] = $optStr;
+                    }
+                }
+            }
+
+            $normalized[] = [
+                'id' => $id,
+                'name' => $id,
+                'label' => $label,
+                'type' => $type,
+                'placeholder' => trim((string) ($item['placeholder'] ?? '')),
+                'description' => trim((string) ($item['description'] ?? '')),
+                'required' => filter_var($item['required'] ?? true, FILTER_VALIDATE_BOOLEAN),
+                'order' => isset($item['order']) && is_numeric($item['order']) ? (int) $item['order'] : ($idx + 1),
+                'options' => array_values(array_unique($options)),
+                'is_active' => array_key_exists('is_active', $item)
+                    ? filter_var($item['is_active'], FILTER_VALIDATE_BOOLEAN)
+                    : true,
+            ];
+        }
+
+        usort($normalized, fn (array $a, array $b) => $a['order'] <=> $b['order']);
+
+        $placeholders = [];
+        foreach ($normalized as $i => &$field) {
+            $field['order'] = $i + 1;
+            if ($field['is_active']) {
+                $placeholders[] = $field['label'];
+            }
+        }
+        unset($field);
+
+        return [
+            'fields' => array_values($normalized),
+            'placeholders' => $placeholders,
+        ];
+    }
+
     /**
      * Display a listing of all active report templates from Supabase PostgreSQL.
      */
-    public function index()
+    public function index(Request $request)
     {
+        if ($request->boolean('include_inactive')) {
+            $user = $request->user();
+            if (!$this->isAdmin($user)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Hanya admin yang dapat melihat seluruh jenis laporan nonaktif.',
+                ], 403);
+            }
+
+            $all = ReportTemplate::query()
+                ->withCount('reports')
+                ->orderByDesc('is_active')
+                ->orderBy('id', 'asc')
+                ->get();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Daftar seluruh jenis laporan berhasil diambil',
+                'data' => $all,
+            ]);
+        }
+
         $templates = Cache::remember('report_templates_active_v3', 300, function () {
             $count = ReportTemplate::query()->count();
             if ($count === 0) {
@@ -354,6 +489,14 @@ class ReportTemplateController extends Controller
      */
     public function store(Request $request)
     {
+        $user = $request->user();
+        if (!$this->isAdmin($user)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat membuat jenis laporan baru.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'name' => 'nullable|string|max:255',
             'title' => 'nullable|string|max:255',
@@ -366,26 +509,17 @@ class ReportTemplateController extends Controller
             'default_title' => 'nullable|string|max:255',
             'require_photo' => 'nullable|boolean',
             'require_location' => 'nullable|boolean',
+            'is_active' => 'nullable|boolean',
             'file_name' => 'nullable|string|max:255',
             'file_path' => 'nullable|string',
             'file_base64' => 'nullable|string',
         ]);
 
-        $name = $validated['name'] ?? $validated['title'] ?? 'Laporan Kegiatan';
-        $user = $request->user();
+        $name = trim((string) ($validated['name'] ?? $validated['title'] ?? 'Laporan Kegiatan'));
 
-        // Convert fields_config into string placeholders if placeholders array is not provided
-        $fieldsConfig = $validated['fields_config'] ?? [];
-        $placeholders = $validated['placeholders'] ?? [];
-        if (empty($placeholders) && !empty($fieldsConfig)) {
-            foreach ($fieldsConfig as $item) {
-                if (is_array($item) && isset($item['label'])) {
-                    $placeholders[] = $item['label'];
-                } elseif (is_string($item)) {
-                    $placeholders[] = $item;
-                }
-            }
-        }
+        $normalized = $this->normalizeFieldsConfig($validated['fields_config'] ?? []);
+        $fieldsConfig = $normalized['fields'];
+        $placeholders = !empty($validated['placeholders']) ? $validated['placeholders'] : $normalized['placeholders'];
 
         $template = ReportTemplate::create([
             'name' => $name,
@@ -401,7 +535,7 @@ class ReportTemplateController extends Controller
             'file_name' => $validated['file_name'] ?? null,
             'file_path' => $validated['file_path'] ?? null,
             'file_base64' => $validated['file_base64'] ?? null,
-            'is_active' => true,
+            'is_active' => array_key_exists('is_active', $validated) ? (bool) $validated['is_active'] : true,
             'uploaded_by' => $user ? $user->id : null,
         ]);
 
@@ -419,6 +553,14 @@ class ReportTemplateController extends Controller
      */
     public function update(Request $request, $id)
     {
+        $user = $request->user();
+        if (!$this->isAdmin($user)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat mengubah jenis laporan.',
+            ], 403);
+        }
+
         // Try finding by primary key ID, or fallback to matching name
         $template = is_numeric($id) ? ReportTemplate::find($id) : null;
         if (!$template) {
@@ -460,17 +602,9 @@ class ReportTemplateController extends Controller
             $template->description = $validated['description'];
         }
         if (isset($validated['fields_config'])) {
-            $template->fields_config = $validated['fields_config'];
-            // Also keep placeholders in sync
-            $placeholders = [];
-            foreach ($validated['fields_config'] as $item) {
-                if (is_array($item) && isset($item['label'])) {
-                    $placeholders[] = $item['label'];
-                } elseif (is_string($item)) {
-                    $placeholders[] = $item;
-                }
-            }
-            $template->placeholders = $placeholders;
+            $normalized = $this->normalizeFieldsConfig($validated['fields_config']);
+            $template->fields_config = $normalized['fields'];
+            $template->placeholders = $normalized['placeholders'];
         }
         if (isset($validated['placeholders'])) {
             $template->placeholders = $validated['placeholders'];
@@ -515,10 +649,18 @@ class ReportTemplateController extends Controller
     }
 
     /**
-     * Remove the specified report template.
+     * Hapus jenis laporan jika belum digunakan, atau nonaktifkan jika sudah memiliki data laporan.
      */
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        $user = $request->user();
+        if (!$this->isAdmin($user)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya admin yang dapat menghapus atau menonaktifkan jenis laporan.',
+            ], 403);
+        }
+
         $template = is_numeric($id) ? ReportTemplate::find($id) : null;
         if (!$template) {
             $template = ReportTemplate::where('name', $id)->first();
@@ -531,13 +673,30 @@ class ReportTemplateController extends Controller
             ], 404);
         }
 
-        $template->update(['is_active' => false]);
+        $hasReports = Report::query()
+            ->where('report_template_id', $template->id)
+            ->orWhere('report_type', $template->name)
+            ->exists();
 
+        if ($hasReports) {
+            $template->update(['is_active' => false]);
+            Cache::forget('report_templates_active_v3');
+
+            return response()->json([
+                'success' => true,
+                'action' => 'deactivated',
+                'message' => 'Jenis laporan sudah memiliki data laporan sehingga dinonaktifkan.',
+                'data' => $template,
+            ]);
+        }
+
+        $template->delete();
         Cache::forget('report_templates_active_v3');
 
         return response()->json([
             'success' => true,
-            'message' => 'Template laporan berhasil dinonaktifkan',
+            'action' => 'deleted',
+            'message' => 'Jenis laporan berhasil dihapus permanen.',
         ]);
     }
 }

@@ -17,6 +17,8 @@ use App\Http\Controllers\Api\DiscordInteractionController;
 use App\Http\Controllers\Api\ReportTemplateController;
 use App\Http\Controllers\Api\AppUpdateController;
 use App\Http\Controllers\Api\AiAgentController;
+use App\Http\Controllers\Api\KthController;
+use App\Http\Controllers\Api\KthLegalitasController;
 
 Route::get('/test', function () {
     return response()->json([
@@ -33,10 +35,14 @@ Route::get('/test', function () {
 
 Route::get('/report-templates', [ReportTemplateController::class, 'index']);
 Route::get('/report-templates/{id}', [ReportTemplateController::class, 'show']);
-Route::post('/report-templates', [ReportTemplateController::class, 'store']);
-Route::put('/report-templates/{id}', [ReportTemplateController::class, 'update']);
-Route::post('/report-templates/{id}', [ReportTemplateController::class, 'update']);
-Route::delete('/report-templates/{id}', [ReportTemplateController::class, 'destroy']);
+
+Route::middleware('auth.api')->group(function () {
+    Route::get('/admin/report-templates', [ReportTemplateController::class, 'index']);
+    Route::post('/report-templates', [ReportTemplateController::class, 'store']);
+    Route::put('/report-templates/{id}', [ReportTemplateController::class, 'update']);
+    Route::post('/report-templates/{id}', [ReportTemplateController::class, 'update']);
+    Route::delete('/report-templates/{id}', [ReportTemplateController::class, 'destroy']);
+});
 
 /*
 |--------------------------------------------------------------------------
@@ -204,4 +210,25 @@ Route::middleware('auth.api')->group(function () {
 */
 Route::middleware(['auth.api', 'throttle:20,1'])->group(function () {
     Route::post('/ai/chat', [AiAgentController::class, 'chat']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Kelompok Tani Hutan (KTH) & Scan Dokumen Legalitas
+|--------------------------------------------------------------------------
+*/
+Route::middleware('auth.api')->group(function () {
+    Route::get('/kths', [KthController::class, 'index']);
+    Route::post('/kths', [KthController::class, 'store']);
+    Route::get('/kths/{id}', [KthController::class, 'show']);
+    Route::put('/kths/{id}', [KthController::class, 'update']);
+    Route::delete('/kths/{id}', [KthController::class, 'destroy']);
+
+    Route::get('/kths/{kthId}/legalitas', [KthLegalitasController::class, 'index']);
+    Route::post('/kths/{kthId}/legalitas', [KthLegalitasController::class, 'store']);
+    Route::get('/kth-legalitas/{id}', [KthLegalitasController::class, 'show']);
+    Route::put('/kth-legalitas/{id}', [KthLegalitasController::class, 'update']);
+    Route::post('/kth-legalitas/{id}/replace-file', [KthLegalitasController::class, 'replaceFile']);
+    Route::get('/kth-legalitas/{id}/download', [KthLegalitasController::class, 'download']);
+    Route::delete('/kth-legalitas/{id}', [KthLegalitasController::class, 'destroy']);
 });

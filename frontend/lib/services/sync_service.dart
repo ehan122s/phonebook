@@ -31,7 +31,7 @@ class SyncService {
 
   static bool _isSyncing = false;
 
-  static Future<SyncResult> syncAll(String token) async {
+  static Future<SyncResult> syncAll(String token, {String? accountKey}) async {
     if (_isSyncing ||
         token.isEmpty ||
         token.startsWith('offline_') ||
@@ -41,8 +41,15 @@ class SyncService {
 
     _isSyncing = true;
     try {
+      String resolvedKey = (accountKey ?? '').trim().toLowerCase();
+      if (resolvedKey.isEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        resolvedKey = (prefs.getString('email') ?? prefs.get('user_id')?.toString() ?? '')
+            .trim()
+            .toLowerCase();
+      }
       final db = OfflineDatabase.instance;
-      final pending = await db.getPendingReports();
+      final pending = await db.getPendingReports(accountKey: resolvedKey);
 
       int syncedCount = 0;
       int failedCount = 0;
@@ -73,6 +80,19 @@ class SyncService {
               }
             }
 
+            Map<String, dynamic>? dynamicData;
+            final rawDyn = report['dynamic_data'];
+            if (rawDyn is String && rawDyn.trim().isNotEmpty) {
+              try {
+                final decoded = jsonDecode(rawDyn);
+                if (decoded is Map) {
+                  dynamicData = Map<String, dynamic>.from(decoded);
+                }
+              } catch (_) {}
+            } else if (rawDyn is Map) {
+              dynamicData = Map<String, dynamic>.from(rawDyn);
+            }
+
             final payload = <String, dynamic>{
               'title': report['title'],
               'activity_date': report['activity_date'],
@@ -88,6 +108,10 @@ class SyncService {
               'category_id': report['category_id'],
               'status': report['status'] ?? 'draft',
               'report_type': report['report_type'] ?? 'standard',
+              if (report['report_template_id'] != null)
+                'report_template_id': report['report_template_id'],
+              if (dynamicData != null && dynamicData.isNotEmpty)
+                'dynamic_data': dynamicData,
               ...extraMonitoring,
               if (extraMonitoring.isNotEmpty) 'monitoring_data': extraMonitoring,
             };

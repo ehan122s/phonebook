@@ -329,12 +329,15 @@ class ReportTemplateManager {
                     .toList()
                 : <String>[];
             fieldsConfig.add({
-              'id': (item['id'] ?? 'f_${label.replaceAll(RegExp(r'\W+'), '_').toLowerCase()}').toString(),
+              'id': (item['id'] ?? item['name'] ?? 'f_${label.replaceAll(RegExp(r'\W+'), '_').toLowerCase()}').toString(),
+              'name': (item['name'] ?? item['id'] ?? 'f_${label.replaceAll(RegExp(r'\W+'), '_').toLowerCase()}').toString(),
               'label': label,
               'type': (item['type'] ?? 'text').toString(),
               'placeholder': (item['placeholder'] ?? 'Isi $label...').toString(),
               'description': (item['description'] ?? '').toString(),
               'required': item['required'] != false,
+              'order': int.tryParse((item['order'] ?? '').toString()) ?? (fieldsConfig.length + 1),
+              'is_active': item['is_active'] != false,
               'options': opts,
             });
           }
@@ -414,6 +417,9 @@ class ReportTemplateManager {
       'defaultTitle': (raw['defaultTitle'] ?? raw['default_title'] ?? '').toString(),
       'requirePhoto': raw['requirePhoto'] ?? raw['require_photo'] ?? true,
       'requireLocation': raw['requireLocation'] ?? raw['require_location'] ?? true,
+      'isActive': raw['isActive'] ?? raw['is_active'] ?? true,
+      'is_active': raw['is_active'] ?? raw['isActive'] ?? true,
+      'reportsCount': int.tryParse((raw['reports_count'] ?? raw['reportsCount'] ?? 0).toString()) ?? 0,
       'sampleFileName': (raw['sampleFileName'] ?? raw['file_name'] ?? '').toString(),
       'fields': fields,
       'fields_config': fieldsConfig,
@@ -478,7 +484,7 @@ class ReportTemplateManager {
       }
     }
 
-    // 3. Ambil data terbaru dari backend Laravel / Supabase (dengan timeout 8 detik & max 1 retry)
+    // 3. Ambil data terbaru dari backend Laravel / Supabase (dengan timeout 15 detik & max 1 retry untuk cold start Vercel)
     List<Map<String, dynamic>>? liveTemplates;
     int attempts = 0;
     while (attempts < 2 && liveTemplates == null) {
@@ -489,7 +495,7 @@ class ReportTemplateManager {
               Uri.parse(ApiConstants.reportTemplatesUrl),
               headers: {'Accept': 'application/json'},
             )
-            .timeout(const Duration(seconds: 8));
+            .timeout(const Duration(seconds: 15));
 
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
@@ -583,6 +589,9 @@ class ReportTemplateManager {
           ? Uri.parse(ApiConstants.reportTemplateDetailUrl(idStr))
           : Uri.parse(ApiConstants.reportTemplatesUrl);
 
+      final prefs = await SharedPreferences.getInstance();
+      final token = (prefs.getString('token') ?? '').trim();
+
       final payload = jsonEncode({
         'name': clean['title'],
         'title': clean['title'],
@@ -595,17 +604,19 @@ class ReportTemplateManager {
         'default_title': clean['defaultTitle'],
         'require_photo': clean['requirePhoto'],
         'require_location': clean['requireLocation'],
+        'is_active': clean['isActive'] ?? true,
       });
 
       final headers = {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
       };
 
       if (isServerNumericId) {
-        await http.put(uri, headers: headers, body: payload).timeout(const Duration(seconds: 8));
+        await http.put(uri, headers: headers, body: payload).timeout(const Duration(seconds: 15));
       } else {
-        final res = await http.post(uri, headers: headers, body: payload).timeout(const Duration(seconds: 8));
+        final res = await http.post(uri, headers: headers, body: payload).timeout(const Duration(seconds: 15));
         if (res.statusCode == 200 || res.statusCode == 201) {
           final resJson = jsonDecode(res.body);
           if (resJson['data']?['id'] != null) {
@@ -620,6 +631,69 @@ class ReportTemplateManager {
     }
 
     return clean;
+  }
+
+  /// Menghapus jenis laporan (jika belum dipakai) atau menonaktifkannya (jika sudah ada laporan).
+  static Future<Map<String, dynamic>> deleteTemplateFromServer(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = (prefs.getString('token') ?? '').trim();
+    final isNumericId = int.tryParse(id) != null;
+
+    if (isNumericId && token.isNotEmpty) {
+      try {
+        final res = await http
+            .delete(
+              Uri.parse(ApiConstants.reportTemplateDetailUrl(id)),
+              headers: {
+                'Accept': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode == 200) {
+          final decoded = jsonDecode(res.body);
+          _memoryCache = null;
+          return Map<String, dynamic>.from(decoded as Map);
+        }
+      } catch (e) {
+        debugPrint('Delete template warning: $e');
+      }
+    }
+
+    final current = await loadTemplates();
+    current.removeWhere((t) => t['id'].toString() == id);
+    await saveTemplates(current);
+    return {'success': true, 'action': 'deleted', 'message': 'Template berhasil dihapus.'};
+  }
+
+  /// Memuat seluruh jenis laporan termasuk yang nonaktif khusus untuk halaman Admin.
+  static Future<List<Map<String, dynamic>>> loadAdminTemplates() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = (prefs.getString('token') ?? '').trim();
+    if (token.isNotEmpty) {
+      try {
+        final res = await http
+            .get(
+              Uri.parse('${ApiConstants.baseUrl}/api/admin/report-templates?include_inactive=1'),
+              headers: {
+                'Accept': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode == 200) {
+          final decoded = jsonDecode(res.body);
+          if (decoded is Map && decoded['data'] is List) {
+            return (decoded['data'] as List)
+                .map((item) => normalizeTemplate(Map<String, dynamic>.from(item as Map)))
+                .toList();
+          }
+        }
+      } catch (e) {
+        debugPrint('loadAdminTemplates warning: $e');
+      }
+    }
+    return loadTemplates(forceRefresh: true);
   }
 
   /// Mencari template berdasarkan nama jenis laporan.

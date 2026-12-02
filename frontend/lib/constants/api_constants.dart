@@ -35,6 +35,12 @@ abstract final class ApiConstants {
   static String get checkAppUpdateUrl => '$baseUrl/api/app-update/check';
   static String get appUpdateHistoryUrl => '$baseUrl/api/app-update/history';
   static String get aiChatUrl => '$baseUrl/api/ai/chat';
+  static String get kthsUrl => '$baseUrl/api/kths';
+  static String kthDetailUrl(dynamic id) => '$baseUrl/api/kths/$id';
+  static String kthLegalitasUrl(dynamic kthId) => '$baseUrl/api/kths/$kthId/legalitas';
+  static String kthLegalitasDetailUrl(dynamic docId) => '$baseUrl/api/kth-legalitas/$docId';
+  static String kthLegalitasReplaceFileUrl(dynamic docId) => '$baseUrl/api/kth-legalitas/$docId/replace-file';
+  static String kthLegalitasDownloadUrl(dynamic docId) => '$baseUrl/api/kth-legalitas/$docId/download';
 
   /// Fonnte WhatsApp Gateway Token
   static const String fonnteToken = 'zN7n8bZVJE9N52ftjUuX';

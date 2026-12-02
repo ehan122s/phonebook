@@ -21,7 +21,9 @@ class Report extends Model
         'longitude',
         'description',
         'status',
+        'report_template_id',
         'report_type',
+        'dynamic_data',
         'activity_name',
         'monitoring_period',
         'officer_name',
@@ -63,6 +65,8 @@ class Report extends Model
         'achievement_percentage' => 'float',
         'remaining_target' => 'float',
         'monitoring_data' => 'array',
+        'dynamic_data' => 'array',
+        'report_template_id' => 'integer',
     ];
 
     /**
@@ -79,6 +83,14 @@ class Report extends Model
     public function category()
     {
         return $this->belongsTo(Category::class);
+    }
+
+    /**
+     * Relasi ke jenis laporan dinamis (report_templates).
+     */
+    public function template()
+    {
+        return $this->belongsTo(ReportTemplate::class, 'report_template_id');
     }
 
     /**

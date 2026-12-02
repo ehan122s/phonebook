@@ -62,4 +62,9 @@ class ReportTemplate extends Model
     {
         return $this->belongsTo(User::class, 'uploaded_by');
     }
+
+    public function reports()
+    {
+        return $this->hasMany(Report::class, 'report_template_id');
+    }
 }

@@ -392,8 +392,15 @@ Future<void> showReportForm(
       ? (template['fields_config'] as List)
             .whereType<Map>()
             .map((m) => Map<String, dynamic>.from(m))
+            .where((m) => m['is_active'] != false)
             .toList()
       : <Map<String, dynamic>>[];
+
+  configuredFields.sort((a, b) {
+    final oa = int.tryParse((a['order'] ?? 999).toString()) ?? 999;
+    final ob = int.tryParse((b['order'] ?? 999).toString()) ?? 999;
+    return oa.compareTo(ob);
+  });
 
   final List<String> templateFields = configuredFields.isNotEmpty
       ? configuredFields
@@ -434,9 +441,47 @@ Future<void> showReportForm(
   String reverseGeocodedAddress = (existing?['alamatGeolokasi'] ?? '')
       .toString();
 
+  final Map<String, dynamic> existingDynData = (existing?['dynamic_data'] is Map)
+      ? Map<String, dynamic>.from(existing!['dynamic_data'] as Map)
+      : <String, dynamic>{};
+
   final Map<String, TextEditingController> fieldControllers = {
-    for (final field in templateFields) field: TextEditingController(),
+    for (final field in templateFields)
+      field: TextEditingController(
+        text: () {
+          final cfg = configuredFields.firstWhere(
+            (c) => c['label'] == field,
+            orElse: () => const <String, dynamic>{},
+          );
+          final fid = (cfg['id'] ?? '').toString();
+          final val = existingDynData[fid] ?? existingDynData[field];
+          if (val == null) return '';
+          if (val is bool) return val ? 'Ya' : 'Tidak';
+          return val.toString();
+        }(),
+      ),
   };
+
+  Map<String, dynamic> buildDynamicDataMap() {
+    final result = <String, dynamic>{};
+    for (final fieldLabel in templateFields) {
+      final cfg = configuredFields.firstWhere(
+        (c) => c['label'] == fieldLabel,
+        orElse: () => <String, dynamic>{'id': fieldLabel, 'type': 'text'},
+      );
+      final key = (cfg['id'] ?? fieldLabel).toString();
+      final fType = (cfg['type'] ?? 'text').toString();
+      final raw = fieldControllers[fieldLabel]?.text.trim() ?? '';
+      if (fType == 'checkbox') {
+        result[key] = raw.toLowerCase() == 'ya' || raw.toLowerCase() == 'true';
+      } else {
+        result[key] = raw;
+      }
+    }
+    return result;
+  }
+
+  final int? resolvedTemplateId = int.tryParse((template['id'] ?? '').toString());
 
   final rawExistingIsi = existing?['isi']?.toString() ?? '';
   final existingIsi =
@@ -1704,6 +1749,88 @@ Future<void> showReportForm(
                                                 ),
                                               ),
                                             );
+                                          } else if (fType == 'time') {
+                                            fieldWidget = InkWell(
+                                              onTap: () async {
+                                                final picked =
+                                                    await showTimePicker(
+                                                      context: sheetContext,
+                                                      initialTime:
+                                                          TimeOfDay.now(),
+                                                    );
+                                                if (picked != null) {
+                                                  ctrl.text =
+                                                      '${picked.hour.toString().padLeft(2, "0")}:${picked.minute.toString().padLeft(2, "0")}';
+                                                  syncTemplateFieldsToIsi();
+                                                  setModalState(() {});
+                                                }
+                                              },
+                                              child: IgnorePointer(
+                                                child: _SpaciousLabeledField(
+                                                  controller: ctrl,
+                                                  label: displayLabel,
+                                                  hint: placeholder.isNotEmpty
+                                                      ? placeholder
+                                                      : 'Pilih waktu (HH:MM)...',
+                                                  icon: Icons.access_time_rounded,
+                                                  helperText: desc.isNotEmpty
+                                                      ? desc
+                                                      : null,
+                                                  maxLines: 1,
+                                                ),
+                                              ),
+                                            );
+                                          } else if (fType == 'checkbox') {
+                                            final bool isChecked =
+                                                ctrl.text.toLowerCase() == 'ya' ||
+                                                ctrl.text.toLowerCase() == 'true';
+                                            fieldWidget = CheckboxListTile(
+                                              contentPadding: EdgeInsets.zero,
+                                              value: isChecked,
+                                              activeColor: const Color(0xFF245C3A),
+                                              title: Text(
+                                                displayLabel,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: isDark
+                                                      ? Colors.white
+                                                      : const Color(0xFF24352A),
+                                                ),
+                                              ),
+                                              subtitle: desc.isNotEmpty
+                                                  ? Text(desc, style: const TextStyle(fontSize: 11.5))
+                                                  : null,
+                                              onChanged: (v) {
+                                                setModalState(() {
+                                                  ctrl.text = (v == true) ? 'Ya' : 'Tidak';
+                                                  syncTemplateFieldsToIsi();
+                                                });
+                                              },
+                                            );
+                                          } else if (fType == 'location' ||
+                                              fType == 'photo' ||
+                                              fType == 'file') {
+                                            final hintMap = {
+                                              'location': 'Gunakan bagian Lokasi & GPS di atas/bawah form.',
+                                              'photo': 'Unggah foto pada bagian Foto Dokumentasi di bawah.',
+                                              'file': 'Unggah dokumen pada bagian Lampiran Dokumen di bawah.',
+                                            };
+                                            fieldWidget = _SpaciousLabeledField(
+                                              controller: ctrl,
+                                              label: displayLabel,
+                                              hint: placeholder.isNotEmpty
+                                                  ? placeholder
+                                                  : (hintMap[fType] ?? ''),
+                                              icon: fType == 'location'
+                                                  ? Icons.location_on_outlined
+                                                  : (fType == 'photo'
+                                                      ? Icons.photo_camera_outlined
+                                                      : Icons.attach_file_rounded),
+                                              helperText: desc.isNotEmpty ? desc : hintMap[fType],
+                                              maxLines: 1,
+                                              onChanged: (_) => syncTemplateFieldsToIsi(),
+                                            );
                                           } else if (fType == 'number') {
                                             fieldWidget = _SpaciousLabeledField(
                                               controller: ctrl,
@@ -2872,6 +2999,10 @@ Future<void> showReportForm(
                                                     isMonitoringReport
                                                     ? buildMonitoringPayloadMap()
                                                     : null,
+                                                reportTemplateId:
+                                                    resolvedTemplateId,
+                                                dynamicData:
+                                                    buildDynamicDataMap(),
                                                 onReportSaved: onReportSaved,
                                                 closeOnSuccess: true,
                                                 photoBytes: pickedPhotoBytes,
@@ -3077,6 +3208,10 @@ Future<void> showReportForm(
                                               monitoringData: isMonitoringReport
                                                   ? buildMonitoringPayloadMap()
                                                   : null,
+                                              reportTemplateId:
+                                                  resolvedTemplateId,
+                                              dynamicData:
+                                                  buildDynamicDataMap(),
                                               onReportSaved: onReportSaved,
                                               closeOnSuccess: true,
                                               photoBytes: pickedPhotoBytes,
@@ -3327,8 +3462,28 @@ Future<void> _showFieldConfigModal(
                         child: Text('Tanggal (Pilihan Kalender)'),
                       ),
                       DropdownMenuItem(
+                        value: 'time',
+                        child: Text('Waktu (Pilihan Jam)'),
+                      ),
+                      DropdownMenuItem(
                         value: 'dropdown',
                         child: Text('Pilihan Dropdown (Daftar Opsi)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'checkbox',
+                        child: Text('Checkbox (Ya / Tidak)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'location',
+                        child: Text('Lokasi / Koordinat'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'photo',
+                        child: Text('Foto Dokumentasi'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'file',
+                        child: Text('File Dokumen'),
                       ),
                     ],
                     onChanged: (val) {
@@ -4301,6 +4456,11 @@ Future<void> showAdminTemplateEditor(
                                           'textarea' => 'Paragraf',
                                           'number' => 'Angka',
                                           'date' => 'Tanggal',
+                                          'time' => 'Waktu',
+                                          'checkbox' => 'Checkbox',
+                                          'location' => 'Lokasi',
+                                          'photo' => 'Foto',
+                                          'file' => 'Dokumen',
                                           'dropdown' =>
                                             'Pilihan (${fOpts.length})',
                                           _ => 'Teks',
@@ -5904,6 +6064,8 @@ Future<void> _handleSubmit({
   Uint8List? documentBytes,
   String? documentFilename,
   Map<String, dynamic>? monitoringData,
+  int? reportTemplateId,
+  Map<String, dynamic>? dynamicData,
   void Function(double progress, String label)? onProgress,
   void Function(int reportId, bool photoPending, bool docPending)?
   onUploadRetryRequired,
@@ -5974,7 +6136,12 @@ Future<void> _handleSubmit({
         ? null
         : double.tryParse(lngCtrl.text.trim()),
     'status': apiStatus,
-    'report_type': isMonitoring ? 'monitoring' : 'standard',
+    'report_type': isMonitoring
+        ? 'monitoring'
+        : (jenisLaporan.isNotEmpty ? jenisLaporan : 'standard'),
+    'report_template_id': ?reportTemplateId,
+    if (dynamicData != null && dynamicData.isNotEmpty)
+      'dynamic_data': dynamicData,
     if (monitoringData != null && monitoringData.isNotEmpty) ...monitoringData,
     if (monitoringData != null && monitoringData.isNotEmpty)
       'monitoring_data': monitoringData,
@@ -5986,7 +6153,12 @@ Future<void> _handleSubmit({
     List<dynamic>? serverPhotos,
   }) async {
     try {
-      const draftKey = 'phonebook_laporan_drafts_v1';
+      final accountKey = (prefs.getString('email') ??
+              prefs.get('user_id')?.toString() ??
+              'guest')
+          .trim()
+          .toLowerCase();
+      final draftKey = 'phonebook_laporan_drafts_v2_$accountKey';
       final rawDrafts = prefs.getString(draftKey);
       List<Map<String, dynamic>> drafts = [];
       if (rawDrafts != null && rawDrafts.isNotEmpty) {

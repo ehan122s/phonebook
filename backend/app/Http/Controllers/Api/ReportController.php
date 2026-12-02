@@ -5,12 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AppNotification;
 use App\Models\Report;
+use App\Models\ReportTemplate;
 use App\Services\MonitoringCalculationService;
 use App\Services\ReportFileService;
 use App\Services\ReportPhotoService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 class ReportController extends Controller
 {
@@ -83,6 +85,7 @@ class ReportController extends Controller
         $relations = [
             'user:id,name,email,role',
             'category:id,name',
+            'template:id,name,category,icon_key',
             'photos:' . implode(',', $this->getSafePhotoSelectColumns()),
         ];
 
@@ -128,7 +131,7 @@ class ReportController extends Controller
             ], 401);
         }
 
-        $relations = ['user:id,name,email,role', 'category:id,name', 'photos'];
+        $relations = ['user:id,name,email,role', 'category:id,name', 'template:id,name,category,icon_key', 'photos'];
         if ($this->hasReportFilesTable()) {
             $relations[] = 'files';
         }
@@ -183,7 +186,9 @@ class ReportController extends Controller
             'status' => 'nullable|in:draft,terkirim,diperiksa,disetujui,ditolak',
             'photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,gif|max:10240',
             'document' => 'nullable|file|mimes:pdf,doc,docx,xls,xlsx,csv,txt|max:20480',
+            'report_template_id' => 'nullable|integer',
             'report_type' => 'nullable|string|max:50',
+            'dynamic_data' => 'nullable|array',
             'activity_name' => 'nullable|string|max:255',
             'monitoring_period' => 'nullable|string|max:150',
             'officer_name' => 'nullable|string|max:255',
@@ -224,9 +229,15 @@ class ReportController extends Controller
             ]);
         }
 
+        $templateId = isset($validated['report_template_id']) ? (int) $validated['report_template_id'] : null;
+        $dynamicData = is_array($validated['dynamic_data'] ?? null) ? $validated['dynamic_data'] : [];
+        $resolvedTemplateId = $this->validateDynamicTemplateFields($templateId, $reportType, $dynamicData, $targetStatus);
+
         $createData = [
             'user_id' => $user->id,
             'category_id' => $validated['category_id'] ?? null,
+            'report_template_id' => $resolvedTemplateId,
+            'dynamic_data' => !empty($dynamicData) ? $dynamicData : null,
             'title' => $validated['title'],
             'activity_date' => $validated['activity_date'],
             'location' => $validated['location'],
@@ -335,7 +346,9 @@ class ReportController extends Controller
             'description' => 'sometimes|nullable|string',
             'status' => 'sometimes|required|in:draft,terkirim,diperiksa,disetujui,ditolak',
             'photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,gif|max:10240',
+            'report_template_id' => 'sometimes|nullable|integer',
             'report_type' => 'sometimes|nullable|string|max:50',
+            'dynamic_data' => 'sometimes|nullable|array',
             'activity_name' => 'sometimes|nullable|string|max:255',
             'monitoring_period' => 'sometimes|nullable|string|max:150',
             'officer_name' => 'sometimes|nullable|string|max:255',
@@ -395,7 +408,17 @@ class ReportController extends Controller
             ])->validate();
         }
 
-        $updatePayload = collect($validated)->except(['photo'])->all();
+        $updatePayload = collect($validated)->except(['photo', 'user_id'])->all();
+        if (array_key_exists('dynamic_data', $validated)) {
+            $tplId = isset($validated['report_template_id'])
+                ? (int) $validated['report_template_id']
+                : $report->report_template_id;
+            $dyn = is_array($validated['dynamic_data']) ? $validated['dynamic_data'] : [];
+            $resolvedTplId = $this->validateDynamicTemplateFields($tplId, $reportType, $dyn, $targetStatus);
+            if ($resolvedTplId !== null) {
+                $updatePayload['report_template_id'] = $resolvedTplId;
+            }
+        }
         $updatePayload = $this->mergeMonitoringPayload($updatePayload, $mergedForCalc, $reportType, $user->name ?? null, isUpdate: true);
 
         $report->update($updatePayload);
@@ -524,7 +547,7 @@ class ReportController extends Controller
 
         if ($reportType !== 'monitoring') {
             if (!$isUpdate) {
-                $basePayload['report_type'] = 'standard';
+                $basePayload['report_type'] = $reportType !== '' ? $reportType : 'standard';
             }
             return $basePayload;
         }
@@ -605,5 +628,61 @@ class ReportController extends Controller
         }
 
         return $merged;
+    }
+
+    /**
+     * Memvalidasi field wajib pada jenis laporan dinamis saat laporan dikirim (non-draft).
+     */
+    private function validateDynamicTemplateFields(
+        ?int $templateId,
+        ?string $reportType,
+        array $dynamicData,
+        string $status
+    ): ?int {
+        $template = null;
+        if ($templateId && $templateId > 0) {
+            $template = ReportTemplate::find($templateId);
+        } elseif ($reportType && $reportType !== 'standard') {
+            $template = ReportTemplate::where('name', $reportType)->first();
+        }
+
+        if (!$template) {
+            return $templateId && $templateId > 0 ? $templateId : null;
+        }
+
+        if ($status === 'draft' || !is_array($template->fields_config) || empty($dynamicData)) {
+            return $template->id;
+        }
+
+        $errors = [];
+        foreach ($template->fields_config as $field) {
+            if (!is_array($field)) {
+                continue;
+            }
+            $isActive = array_key_exists('is_active', $field) ? (bool) $field['is_active'] : true;
+            $isRequired = array_key_exists('required', $field) ? (bool) $field['required'] : true;
+            if (!$isActive || !$isRequired) {
+                continue;
+            }
+
+            $type = strtolower((string) ($field['type'] ?? 'text'));
+            if (in_array($type, ['photo', 'file', 'location', 'checkbox'], true)) {
+                continue;
+            }
+
+            $id = (string) ($field['id'] ?? $field['name'] ?? '');
+            $label = (string) ($field['label'] ?? $id);
+            $val = $dynamicData[$id] ?? $dynamicData[$label] ?? null;
+
+            if ($val === null || (is_string($val) && trim($val) === '')) {
+                $errors["dynamic_data.{$id}"] = ["Field \"{$label}\" wajib diisi."];
+            }
+        }
+
+        if (!empty($errors)) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return $template->id;
     }
 }

@@ -106,29 +106,38 @@ class AppUpdateService {
 
   /// Mengambil informasi update aplikasi terbaru dari backend Laravel
   Future<AppUpdateInfo?> fetchLatestUpdate() async {
-    try {
-      final response = await http
-          .get(
-            Uri.parse(ApiConstants.latestAppUpdateUrl),
-            headers: {'Accept': 'application/json'},
-          )
-          .timeout(const Duration(seconds: 6));
+    for (int attempt = 1; attempt <= 2; attempt++) {
+      try {
+        final response = await http
+            .get(
+              Uri.parse(ApiConstants.latestAppUpdateUrl),
+              headers: {'Accept': 'application/json'},
+            )
+            .timeout(const Duration(seconds: 15));
 
-      if (response.statusCode == 200) {
-        final Map<String, dynamic> data = jsonDecode(response.body);
-        if (data['success'] == true && data['data'] != null) {
-          final updateInfo = AppUpdateInfo.fromJson(Map<String, dynamic>.from(data['data']));
-          if (updateInfo.isPublished) {
-            return updateInfo;
+        if (response.statusCode == 200) {
+          final Map<String, dynamic> data = jsonDecode(response.body);
+          if (data['success'] == true && data['data'] != null) {
+            final updateInfo = AppUpdateInfo.fromJson(Map<String, dynamic>.from(data['data']));
+            if (updateInfo.isPublished) {
+              return updateInfo;
+            }
           }
         }
+        return null;
+      } on TimeoutException {
+        if (attempt < 2) {
+          await Future.delayed(const Duration(milliseconds: 1200));
+          continue;
+        }
+        debugPrint('[AppUpdateService] Timeout saat mengecek pembaruan aplikasi (silent).');
+      } on SocketException {
+        debugPrint('[AppUpdateService] Perangkat offline, lewati pengecekan pembaruan.');
+        return null;
+      } catch (e) {
+        debugPrint('[AppUpdateService] Pengecekan pembaruan dilewati: $e');
+        return null;
       }
-    } on TimeoutException {
-      debugPrint('[AppUpdateService] Timeout saat mengecek pembaruan aplikasi (silent).');
-    } on SocketException {
-      debugPrint('[AppUpdateService] Perangkat offline, lewati pengecekan pembaruan.');
-    } catch (e) {
-      debugPrint('[AppUpdateService] Pengecekan pembaruan dilewati: $e');
     }
 
     return null;

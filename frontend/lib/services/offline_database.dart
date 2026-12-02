@@ -41,7 +41,7 @@ class OfflineDatabase {
 
     return openDatabase(
       path,
-      version: 6,
+      version: 8,
       onCreate: _onCreate,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -108,6 +108,54 @@ class OfflineDatabase {
             );
           } catch (_) {}
         }
+        if (oldVersion < 7) {
+          try {
+            await db.execute(
+              'ALTER TABLE offline_reports ADD COLUMN account_key TEXT',
+            );
+          } catch (_) {}
+          try {
+            await db.execute(
+              'ALTER TABLE offline_reports ADD COLUMN report_template_id INTEGER',
+            );
+          } catch (_) {}
+          try {
+            await db.execute(
+              'ALTER TABLE offline_reports ADD COLUMN dynamic_data TEXT',
+            );
+          } catch (_) {}
+        }
+        if (oldVersion < 8) {
+          try {
+            await db.execute('''
+              CREATE TABLE IF NOT EXISTS offline_kths (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_key TEXT NOT NULL,
+                server_id INTEGER,
+                nama_kth TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                sync_status TEXT DEFAULT 'pending',
+                updated_at TEXT
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE IF NOT EXISTS offline_kth_legalitas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_key TEXT NOT NULL,
+                kth_id INTEGER NOT NULL,
+                nama_dokumen TEXT NOT NULL,
+                jenis_legalitas TEXT NOT NULL,
+                metadata_json TEXT,
+                local_file_path TEXT,
+                filename TEXT,
+                page_count INTEGER DEFAULT 1,
+                sync_status TEXT DEFAULT 'pending',
+                server_id INTEGER,
+                created_at TEXT
+              )
+            ''');
+          } catch (_) {}
+        }
       },
     );
   }
@@ -125,9 +173,12 @@ class OfflineDatabase {
         longitude REAL,
         category_id INTEGER,
         status TEXT DEFAULT 'draft',
+        account_key TEXT,
+        report_template_id INTEGER,
         jenis_laporan TEXT,
         report_type TEXT DEFAULT 'standard',
         monitoring_data TEXT,
+        dynamic_data TEXT,
         sync_status TEXT DEFAULT 'pending',
         server_id INTEGER,
         photo_path TEXT,
@@ -156,6 +207,35 @@ class OfflineDatabase {
         updated_at TEXT
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS offline_kths (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_key TEXT NOT NULL,
+        server_id INTEGER,
+        nama_kth TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        sync_status TEXT DEFAULT 'pending',
+        updated_at TEXT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS offline_kth_legalitas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_key TEXT NOT NULL,
+        kth_id INTEGER NOT NULL,
+        nama_dokumen TEXT NOT NULL,
+        jenis_legalitas TEXT NOT NULL,
+        metadata_json TEXT,
+        local_file_path TEXT,
+        filename TEXT,
+        page_count INTEGER DEFAULT 1,
+        sync_status TEXT DEFAULT 'pending',
+        server_id INTEGER,
+        created_at TEXT
+      )
+    ''');
   }
 
   /// Inserts a new report into the local database and returns the
@@ -174,9 +254,12 @@ class OfflineDatabase {
       'longitude': data['longitude'],
       'category_id': data['category_id'],
       'status': data['status'] ?? 'draft',
+      'account_key': (data['account_key'] ?? '').toString().trim().toLowerCase(),
+      'report_template_id': data['report_template_id'],
       'jenis_laporan': data['jenis_laporan'],
       'report_type': data['report_type'] ?? 'standard',
       'monitoring_data': data['monitoring_data'],
+      'dynamic_data': data['dynamic_data'],
       'sync_status': data['sync_status'] ?? 'pending',
       'server_id': data['server_id'],
       'photo_path': data['photo_path'],
@@ -190,10 +273,20 @@ class OfflineDatabase {
     return db.insert('offline_reports', row);
   }
 
-  /// Returns all reports whose [sync_status] is `pending` or `failed`.
-  Future<List<Map<String, dynamic>>> getPendingReports() async {
+  /// Returns all reports whose [sync_status] is `pending` or `failed`,
+  /// strictly scoped to [accountKey] when provided.
+  Future<List<Map<String, dynamic>>> getPendingReports({String? accountKey}) async {
     try {
       final db = await database;
+      final normalizedKey = (accountKey ?? '').trim().toLowerCase();
+      if (normalizedKey.isNotEmpty) {
+        return await db.query(
+          'offline_reports',
+          where: "(sync_status = ? OR sync_status = ? OR sync_status = ?) AND account_key = ?",
+          whereArgs: ['pending', 'failed', 'attachment_pending', normalizedKey],
+          orderBy: 'created_at DESC',
+        );
+      }
       return await db.query(
         'offline_reports',
         where: "sync_status = ? OR sync_status = ? OR sync_status = ?",
@@ -205,10 +298,19 @@ class OfflineDatabase {
     }
   }
 
-  /// Returns every report stored locally regardless of sync status.
-  Future<List<Map<String, dynamic>>> getAllLocalReports() async {
+  /// Returns every report stored locally for [accountKey] regardless of sync status.
+  Future<List<Map<String, dynamic>>> getAllLocalReports({String? accountKey}) async {
     try {
       final db = await database;
+      final normalizedKey = (accountKey ?? '').trim().toLowerCase();
+      if (normalizedKey.isNotEmpty) {
+        return await db.query(
+          'offline_reports',
+          where: 'account_key = ?',
+          whereArgs: [normalizedKey],
+          orderBy: 'created_at DESC',
+        );
+      }
       return await db.query(
         'offline_reports',
         orderBy: 'created_at DESC',
@@ -255,14 +357,22 @@ class OfflineDatabase {
   }
 
   /// Returns the number of reports that still need to be synced
-  /// (`pending` or `failed`).
-  Future<int> getPendingCount() async {
+  /// (`pending` or `failed`), scoped to [accountKey] when provided.
+  Future<int> getPendingCount({String? accountKey}) async {
     try {
       final db = await database;
-      final result = await db.rawQuery(
-        "SELECT COUNT(*) as cnt FROM offline_reports "
-        "WHERE sync_status = 'pending' OR sync_status = 'failed' OR sync_status = 'attachment_pending'",
-      );
+      final normalizedKey = (accountKey ?? '').trim().toLowerCase();
+      final result = normalizedKey.isNotEmpty
+          ? await db.rawQuery(
+              "SELECT COUNT(*) as cnt FROM offline_reports "
+              "WHERE (sync_status = 'pending' OR sync_status = 'failed' OR sync_status = 'attachment_pending') "
+              "AND account_key = ?",
+              [normalizedKey],
+            )
+          : await db.rawQuery(
+              "SELECT COUNT(*) as cnt FROM offline_reports "
+              "WHERE sync_status = 'pending' OR sync_status = 'failed' OR sync_status = 'attachment_pending'",
+            );
       return Sqflite.firstIntValue(result) ?? 0;
     } catch (_) {
       return 0;

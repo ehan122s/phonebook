@@ -37,8 +37,19 @@ class LaporanPage extends StatefulWidget {
 }
 
 class _LaporanPageState extends State<LaporanPage> {
-  static const String _storageKey = 'phonebook_laporan_drafts_v1';
+  static const String _storageKeyPrefix = 'phonebook_laporan_drafts_v2_';
   static const String _archiveStorageKey = 'phonebook_folder_archives_v1';
+
+  String _resolveAccountKey(SharedPreferences prefs) {
+    final email = (prefs.getString('email') ?? '').trim().toLowerCase();
+    if (email.isNotEmpty) return email;
+    final userId = (prefs.get('user_id') ?? '').toString().trim();
+    if (userId.isNotEmpty) return 'uid_$userId';
+    return 'guest';
+  }
+
+  String _userDraftStorageKey(SharedPreferences prefs) =>
+      '$_storageKeyPrefix${_resolveAccountKey(prefs)}';
 
   int _selectedTab = 0;
   bool _isAdmin = false;
@@ -143,7 +154,11 @@ class _LaporanPageState extends State<LaporanPage> {
   }
 
   Future<void> _updatePendingCount() async {
-    final count = await OfflineDatabase.instance.getPendingCount();
+    final prefs = await SharedPreferences.getInstance();
+    final accountKey = _resolveAccountKey(prefs);
+    final count = await OfflineDatabase.instance.getPendingCount(
+      accountKey: accountKey,
+    );
     if (mounted) {
       setState(() => _pendingSyncCount = count);
     }
@@ -156,13 +171,16 @@ class _LaporanPageState extends State<LaporanPage> {
     final token = prefs.getString('token');
     if (token == null || token.isEmpty) return;
 
-    final pendingCount = await OfflineDatabase.instance.getPendingCount();
+    final accountKey = _resolveAccountKey(prefs);
+    final pendingCount = await OfflineDatabase.instance.getPendingCount(
+      accountKey: accountKey,
+    );
     if (pendingCount == 0) return;
 
     setState(() => _isSyncing = true);
 
     try {
-      final result = await SyncService.syncAll(token);
+      final result = await SyncService.syncAll(token, accountKey: accountKey);
 
       if (!mounted) return;
 
@@ -268,10 +286,12 @@ class _LaporanPageState extends State<LaporanPage> {
 
       final isOfflineToken =
           token.startsWith('offline_') || token.startsWith('google_session_');
+      final String accountKey = _resolveAccountKey(prefs);
+      final String userDraftKey = _userDraftStorageKey(prefs);
 
-      // Ambil cache lokal untuk mencocokkan foto/geolokasi jika server belum mengembalikannya
+      // Ambil cache lokal milik akun aktif (untuk mencocokkan foto/geolokasi atau mode offline)
       final Map<String, Map<String, dynamic>> cachedDraftMap = {};
-      final rawDrafts = prefs.getString(_storageKey);
+      final rawDrafts = prefs.getString(userDraftKey);
       if (rawDrafts != null && rawDrafts.isNotEmpty) {
         try {
           final List<dynamic> decoded = jsonDecode(rawDrafts);
@@ -285,10 +305,14 @@ class _LaporanPageState extends State<LaporanPage> {
         } catch (_) {}
       }
 
-      // 1. Load offline/local reports from local SQLite DB
+      // 1. Load offline/local reports strictly scoped to the active account
       final localReports = isOfflineToken
-          ? await OfflineDatabase.instance.getAllLocalReports()
-          : await OfflineDatabase.instance.getPendingReports();
+          ? await OfflineDatabase.instance.getAllLocalReports(
+              accountKey: accountKey,
+            )
+          : await OfflineDatabase.instance.getPendingReports(
+              accountKey: accountKey,
+            );
       for (final local in localReports) {
         final String activityDate = local['activity_date']?.toString() ?? '';
         final String rawStatus = local['status']?.toString() ?? 'draft';
@@ -352,12 +376,14 @@ class _LaporanPageState extends State<LaporanPage> {
 
       // 2. Load server reports if online and using a real authenticated server token
       final online = await ConnectivityService.instance.isOnline();
+      bool serverFetchedOk = false;
       if (online && !isOfflineToken) {
         try {
           final serverReports = await LaporanService.fetchReports(
             token,
             forceRefresh: forceRefresh,
           );
+          serverFetchedOk = true;
           if (!mounted || myToken != _loadRequestToken) return;
           for (final sr in serverReports) {
             final idStr = (sr['id'] ?? '').toString();
@@ -410,9 +436,11 @@ class _LaporanPageState extends State<LaporanPage> {
           debugPrint('LaporanService fetch reports warning: $e');
           _loadErrorMessage = LaporanService.friendlyErrorMessage(e);
 
-          // Offline-First Fallback: muat semua laporan lokal dari SQLite jika server timeout/gagal
+          // Offline-First Fallback: muat laporan lokal milik akun aktif jika server gagal
           try {
-            final fallbackLocals = await OfflineDatabase.instance.getAllLocalReports();
+            final fallbackLocals = await OfflineDatabase.instance.getAllLocalReports(
+              accountKey: accountKey,
+            );
             for (final local in fallbackLocals) {
               final String activityDate = local['activity_date']?.toString() ?? '';
               final String rawStatus = local['status']?.toString() ?? 'draft';
@@ -455,8 +483,10 @@ class _LaporanPageState extends State<LaporanPage> {
         }
       }
 
-      // 3. Load cached drafts & user reports from SharedPreferences
-      if (rawDrafts != null && rawDrafts.isNotEmpty) {
+      // 3. Jika offline atau server gagal, muat cache milik akun ini (jangan campur dengan server online)
+      if ((!serverFetchedOk || isOfflineToken) &&
+          rawDrafts != null &&
+          rawDrafts.isNotEmpty) {
         try {
           final List<dynamic> decoded = jsonDecode(rawDrafts);
           for (final item in decoded) {
@@ -549,8 +579,10 @@ class _LaporanPageState extends State<LaporanPage> {
       if (!mounted) return;
 
       try {
+        final prefsErr = await SharedPreferences.getInstance();
+        final errAccountKey = _resolveAccountKey(prefsErr);
         final localReports = await OfflineDatabase.instance
-            .getAllLocalReports();
+            .getAllLocalReports(accountKey: errAccountKey);
         final List<Map<String, dynamic>> offlineList = [];
 
         for (final local in localReports) {
@@ -669,7 +701,7 @@ class _LaporanPageState extends State<LaporanPage> {
 
   Future<void> _persistReports() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_storageKey, jsonEncode(_laporanList));
+    await prefs.setString(_userDraftStorageKey(prefs), jsonEncode(_laporanList));
   }
 
   // ---------------------------------------------------------------------------
@@ -731,21 +763,14 @@ class _LaporanPageState extends State<LaporanPage> {
       context,
       existingTemplate: existingTemplate,
       onSaved: (savedTemplate) async {
-        final current = await ReportTemplateManager.loadTemplates();
-        final idx = current.indexWhere((t) => t['id'] == savedTemplate['id']);
-        if (idx >= 0) {
-          current[idx] = savedTemplate;
-        } else {
-          current.add(savedTemplate);
-        }
-        await ReportTemplateManager.saveTemplates(current);
+        await ReportTemplateManager.saveTemplate(savedTemplate);
         await _reloadTemplates();
 
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Template "${savedTemplate['title']}" berhasil disimpan untuk pegawai.',
+              'Template "${savedTemplate['title']}" berhasil disimpan ke server untuk pegawai.',
             ),
             backgroundColor: const Color(0xFF245C3A),
             behavior: SnackBarBehavior.floating,
@@ -774,7 +799,7 @@ class _LaporanPageState extends State<LaporanPage> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         content: Text(
-          'Apakah Anda yakin ingin menghapus template "${template['title']}"?',
+          'Apakah Anda yakin ingin menghapus template "${template['title']}"? (Jika sudah memiliki laporan, template akan dinonaktifkan.)',
         ),
         actions: [
           TextButton(
@@ -795,15 +820,19 @@ class _LaporanPageState extends State<LaporanPage> {
 
     if (confirmed != true) return;
 
-    final updated = _templatesList
-        .where((t) => t['id'] != template['id'])
-        .toList();
-    await ReportTemplateManager.saveTemplates(updated);
+    final res = await ReportTemplateManager.deleteTemplateFromServer(
+      template['id'].toString(),
+    );
     await _reloadTemplates();
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Template "${template['title']}" telah dihapus.')),
+      SnackBar(
+        content: Text(
+          (res['message'] ?? 'Template "${template['title']}" telah diperbarui.')
+              .toString(),
+        ),
+      ),
     );
   }
 
