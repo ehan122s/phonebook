@@ -1227,12 +1227,15 @@ class ReportDocumentExporter {
           }
         }
 
-        targetPathOrUrl = (photoItem['url'] ??
-                photoItem['photo'] ??
-                photoItem['photo_url'] ??
-                photoItem['file_path'])
-            ?.toString()
-            .trim();
+        targetPathOrUrl = [
+          photoItem['imagekit_url'],
+          photoItem['url'],
+          photoItem['photo'],
+          photoItem['photo_url'],
+          photoItem['file_path'],
+        ]
+            .map((e) => e?.toString().trim() ?? '')
+            .firstWhere((s) => s.isNotEmpty, orElse: () => '');
       } else if (photoItem is String) {
         final str = photoItem.trim();
         if (str.startsWith('data:image')) {
@@ -1637,24 +1640,64 @@ class ReportDocumentExporter {
     return copy;
   }
 
-  /// Menghasilkan file PDF 1.4 standar (biner valid) siap print.
-  /// Jika laporan memiliki foto lampiran, dokumen otomatis disusun 2 halaman
-  /// dengan Halaman 2 sebagai Lampiran Foto Dokumentasi resmi.
-  static Uint8List generatePdfBytes(
-    Map<String, dynamic> laporan, {
+  static List<ReportProcessedPhoto> _collectUniquePhotos(
     ReportProcessedPhoto? photo,
-    List<ReportProcessedPhoto> photos = const [],
-    String? waktuUnduh,
-  }) {
+    List<ReportProcessedPhoto> photos,
+  ) {
     final List<ReportProcessedPhoto> allPhotos = [
       ?photo,
       ...photos,
     ];
     final uniquePhotos = <ReportProcessedPhoto>[];
     for (final p in allPhotos) {
-      if (!uniquePhotos.contains(p)) uniquePhotos.add(p);
+      final alreadyAdded = uniquePhotos.any(
+        (existing) =>
+            identical(existing, p) ||
+            (existing.width == p.width &&
+                existing.height == p.height &&
+                existing.jpegBytes.length == p.jpegBytes.length &&
+                listEquals(existing.jpegBytes, p.jpegBytes)),
+      );
+      if (!alreadyAdded) {
+        uniquePhotos.add(p);
+      }
     }
-    final photoToUse = uniquePhotos.isNotEmpty ? uniquePhotos.first : null;
+    return uniquePhotos;
+  }
+
+  static ({double width, double height}) _fitPhotoSize(
+    ReportProcessedPhoto photo, {
+    required double maxWidth,
+    required double maxHeight,
+  }) {
+    final double safeW = photo.width > 0 ? photo.width.toDouble() : maxWidth;
+    final double safeH = photo.height > 0 ? photo.height.toDouble() : maxHeight;
+    final double aspect = safeW / safeH;
+    if (aspect > (maxWidth / maxHeight)) {
+      return (width: maxWidth, height: maxWidth / aspect);
+    }
+    return (width: maxHeight * aspect, height: maxHeight);
+  }
+
+  static String _escapeHtml(String input) {
+    return input
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+  }
+
+  /// Menghasilkan file PDF 1.4 standar (biner valid) siap print.
+  /// Jika laporan memiliki foto lampiran, bagian "Dokumentasi Kegiatan"
+  /// disusun pada halaman lanjutan yang hanya memuat judul bagian dan foto-foto asli.
+  static Uint8List generatePdfBytes(
+    Map<String, dynamic> laporan, {
+    ReportProcessedPhoto? photo,
+    List<ReportProcessedPhoto> photos = const [],
+    String? waktuUnduh,
+  }) {
+    final uniquePhotos = _collectUniquePhotos(photo, photos);
 
     final judul = _cleanPdfText(
       (laporan['judul'] ?? 'Laporan Kegiatan Lapangan').toString(),
@@ -1707,7 +1750,7 @@ class ReportDocumentExporter {
                 )
               : rawIsiCandidate);
 
-    final bool hasAttachedPhoto = photoToUse != null;
+    final bool hasAttachedPhoto = uniquePhotos.isNotEmpty;
 
     // Susun Halaman 1 (Header + Metadata) dan aliran baris isi laporan (mendukung halaman lanjutan).
     final page1Header = StringBuffer();
@@ -1791,7 +1834,7 @@ class ReportDocumentExporter {
       writeTextTo(page1Header, 'Foto Dokumentasi', 62, 562, bold: true, fontSize: 10);
       writeTextTo(
         page1Header,
-        ':  Terlampir Resmi pada Halaman Lampiran Dokumen',
+        ':  Terlampir pada bagian Dokumentasi Kegiatan (${uniquePhotos.length} foto)',
         205,
         562,
         fontSize: 10,
@@ -1887,7 +1930,79 @@ class ReportDocumentExporter {
       textPageBuffers.add(contBuf);
     }
 
-    final int photoPageCount = hasAttachedPhoto ? 1 : 0;
+    // Pembuatan Halaman Dokumentasi Kegiatan (hanya judul bagian + foto asli)
+    final List<({StringBuffer buffer, List<({String name, int photoIndex})> images})>
+        photoPages = [];
+    if (hasAttachedPhoto) {
+      const double pageLeft = 50;
+      const double pageContentWidth = 495;
+      const double bottomLimit = 50;
+      const double photoGap = 22;
+
+      final double maxPhotoW = uniquePhotos.length == 1 ? 475 : 460;
+      final double maxPhotoH = uniquePhotos.length == 1 ? 460 : 300;
+
+      StringBuffer currentBuf = StringBuffer();
+      List<({String name, int photoIndex})> currentImages = [];
+
+      writeTextTo(
+        currentBuf,
+        'Dokumentasi Kegiatan',
+        pageLeft,
+        785,
+        bold: true,
+        fontSize: 14,
+      );
+      currentBuf.writeln('0.14 0.36 0.23 rg');
+      currentBuf.writeln('50 773 495 1.5 re f');
+      currentBuf.writeln('0 0 0 rg');
+
+      double cursorY = 753;
+
+      for (int i = 0; i < uniquePhotos.length; i++) {
+        final currentPhoto = uniquePhotos[i];
+        final fitted = _fitPhotoSize(
+          currentPhoto,
+          maxWidth: maxPhotoW,
+          maxHeight: maxPhotoH,
+        );
+        final drawW = fitted.width;
+        final drawH = fitted.height;
+
+        if (cursorY - drawH < bottomLimit && currentImages.isNotEmpty) {
+          photoPages.add((buffer: currentBuf, images: currentImages));
+          currentBuf = StringBuffer();
+          currentImages = [];
+          cursorY = 790;
+        }
+
+        final drawX = pageLeft + (pageContentWidth - drawW) / 2;
+        final drawY = cursorY - drawH;
+        final imName = '/Im${i + 1}';
+        currentImages.add((name: imName, photoIndex: i));
+
+        // Bingkai garis tepi tipis agar foto rapi tanpa menyisipkan teks/metadata apa pun
+        currentBuf.writeln('0.84 0.89 0.84 RG');
+        currentBuf.writeln('0.8 w');
+        currentBuf.writeln(
+          '${(drawX - 1).toStringAsFixed(1)} ${(drawY - 1).toStringAsFixed(1)} '
+          '${(drawW + 2).toStringAsFixed(1)} ${(drawH + 2).toStringAsFixed(1)} re S',
+        );
+        currentBuf.writeln('0 0 0 rg');
+        currentBuf.writeln(
+          'q ${drawW.toStringAsFixed(1)} 0 0 ${drawH.toStringAsFixed(1)} '
+          '${drawX.toStringAsFixed(1)} ${drawY.toStringAsFixed(1)} cm $imName Do Q',
+        );
+
+        cursorY = drawY - photoGap;
+      }
+
+      if (currentImages.isNotEmpty) {
+        photoPages.add((buffer: currentBuf, images: currentImages));
+      }
+    }
+
+    final int photoPageCount = photoPages.length;
     final int totalPages = textPageBuffers.length + photoPageCount;
 
     // Blok Tanda Tangan diletakkan pada halaman teks terakhir
@@ -1918,154 +2033,12 @@ class ReportDocumentExporter {
       }
     }
 
-    // Pembuatan Halaman Lampiran Foto jika foto tersedia
-    final pagePhotoBuffer = StringBuffer();
-    if (hasAttachedPhoto) {
-      void drawPhotoPageText(
-        String text,
-        double x,
-        double y, {
-        bool bold = false,
-        int fontSize = 11,
-      }) {
-        final fontKey = bold ? '/F2' : '/F1';
-        final escaped = _escapePdfLiteral(_cleanPdfText(text));
-        pagePhotoBuffer.writeln('BT $fontKey $fontSize Tf $x $y Td ($escaped) Tj ET');
-      }
-
-      // Garis Atas Hijau Kop Surat
-      pagePhotoBuffer.writeln('0.14 0.36 0.23 rg');
-      pagePhotoBuffer.writeln('50 792 495 3 re f');
-      pagePhotoBuffer.writeln('0 0 0 rg');
-
-      // Header Kop Instansi Halaman Foto
-      drawPhotoPageText(
-        'PEMERINTAH DAERAH PROVINSI JAWA BARAT',
-        155,
-        772,
-        bold: true,
-        fontSize: 12,
-      );
-      drawPhotoPageText('DINAS KEHUTANAN', 238, 756, bold: true, fontSize: 13);
-      drawPhotoPageText(
-        'CABANG DINAS KEHUTANAN WILAYAH V GARUT',
-        150,
-        740,
-        bold: true,
-        fontSize: 12,
-      );
-      drawPhotoPageText(
-        'LAMPIRAN DOKUMENTASI FOTO KEGIATAN LAPANGAN',
-        135,
-        724,
-        bold: true,
-        fontSize: 11,
-      );
-
-      // Garis pembatas kop
-      pagePhotoBuffer.writeln('0.14 0.36 0.23 rg');
-      pagePhotoBuffer.writeln('50 714 495 1.5 re f');
-      pagePhotoBuffer.writeln('0 0 0 rg');
-
-      // Kotak Metadata Halaman Foto
-      pagePhotoBuffer.writeln('0.95 0.97 0.95 rg');
-      pagePhotoBuffer.writeln('50 638 495 68 re f');
-      pagePhotoBuffer.writeln('0 0 0 rg');
-
-      drawPhotoPageText('Judul Laporan', 62, 688, bold: true, fontSize: 10);
-      drawPhotoPageText(':  $judul', 180, 688, fontSize: 10);
-
-      drawPhotoPageText('Pelapor / Petugas', 62, 672, bold: true, fontSize: 10);
-      drawPhotoPageText(':  $pelapor   ($jenis)', 180, 672, fontSize: 10);
-
-      drawPhotoPageText('Waktu Pelaksanaan', 62, 656, bold: true, fontSize: 10);
-      drawPhotoPageText(':  $tanggal   (Status: $status)', 180, 656, fontSize: 10);
-
-      drawPhotoPageText('Lokasi & Koordinat', 62, 642, bold: true, fontSize: 10);
-      drawPhotoPageText(':  $lokasi  [$koordinat]', 180, 642, fontSize: 10);
-
-      // Hitung posisi dan ukuran gambar agar aspect ratio foto selalu presisi
-      const double maxPhotoW = 475;
-      const double maxPhotoH = 370;
-      final double aspect = photoToUse.width / photoToUse.height;
-      double drawW;
-      double drawH;
-      if (aspect > (maxPhotoW / maxPhotoH)) {
-        drawW = maxPhotoW;
-        drawH = maxPhotoW / aspect;
-      } else {
-        drawH = maxPhotoH;
-        drawW = maxPhotoH * aspect;
-      }
-
-      final double drawX = 50 + (495 - drawW) / 2;
-      final double drawY = 225 + (395 - drawH) / 2;
-
-      // Bingkai Latar dan Garis Tepi Foto
-      pagePhotoBuffer.writeln('0.92 0.94 0.92 rg');
-      pagePhotoBuffer.writeln('${(drawX - 3).toStringAsFixed(1)} ${(drawY - 3).toStringAsFixed(1)} ${(drawW + 6).toStringAsFixed(1)} ${(drawH + 6).toStringAsFixed(1)} re f');
-      pagePhotoBuffer.writeln('0.75 0.82 0.75 RG');
-      pagePhotoBuffer.writeln('1.2 w');
-      pagePhotoBuffer.writeln('${(drawX - 3).toStringAsFixed(1)} ${(drawY - 3).toStringAsFixed(1)} ${(drawW + 6).toStringAsFixed(1)} ${(drawH + 6).toStringAsFixed(1)} re S');
-      pagePhotoBuffer.writeln('0 0 0 rg');
-
-      // Gambar Image XObject
-      pagePhotoBuffer.writeln('q ${drawW.toStringAsFixed(1)} 0 0 ${drawH.toStringAsFixed(1)} ${drawX.toStringAsFixed(1)} ${drawY.toStringAsFixed(1)} cm /Im1 Do Q');
-
-      // Keterangan di bawah foto
-      final double captionY = drawY - 20;
-      drawPhotoPageText(
-        'Dokumentasi Resmi Kegiatan: $judul',
-        50,
-        captionY,
-        bold: true,
-        fontSize: 10,
-      );
-      drawPhotoPageText(
-        'Lokasi: $lokasi | Titik Koordinat: $koordinat',
-        50,
-        captionY - 14,
-        fontSize: 9,
-      );
-      if (waktuUnduh != null && waktuUnduh.isNotEmpty) {
-        drawPhotoPageText(
-          'Waktu Diunduh & Dicetak: $waktuUnduh',
-          50,
-          captionY - 28,
-          fontSize: 9,
-        );
-      }
-
-      // Garis Pemisah Footer
-      pagePhotoBuffer.writeln('0.80 0.85 0.80 rg');
-      pagePhotoBuffer.writeln('50 135 495 0.8 re f');
-      pagePhotoBuffer.writeln('0 0 0 rg');
-
-      // Tanda Tangan Ringkas di Halaman Lampiran Foto
-      drawPhotoPageText('Garut, $tanggal', 360, 115, fontSize: 10);
-      drawPhotoPageText(
-        'Petugas Pelaksana,',
-        360,
-        101,
-        bold: true,
-        fontSize: 10,
-      );
-      drawPhotoPageText(pelapor, 360, 56, bold: true, fontSize: 10);
-
-      drawPhotoPageText(
-        'Aplikasi Phonebook CDK Wilayah V  •  Halaman $totalPages dari $totalPages (Lampiran Foto Dokumentasi)',
-        50,
-        42,
-        fontSize: 8,
-      );
-    }
-
     final textStreamBytesList = textPageBuffers
         .map((buf) => latin1.encode(buf.toString()))
         .toList();
-    final photoStreamBytes = hasAttachedPhoto
-        ? latin1.encode(pagePhotoBuffer.toString())
-        : null;
+    final photoStreamBytesList = photoPages
+        .map((p) => latin1.encode(p.buffer.toString()))
+        .toList();
 
     final pdfBuffer = BytesBuilder();
     final offsets = <int>[0];
@@ -2076,9 +2049,14 @@ class ReportDocumentExporter {
 
     writeAscii('%PDF-1.4\n');
 
+    final int photoPagesStartObjId = 5 + (textStreamBytesList.length * 2);
+    final int imageObjectsStartObjId =
+        photoPagesStartObjId + (photoStreamBytesList.length * 2);
+
     final List<int> kidPageObjIds = <int>[
       for (int i = 0; i < textStreamBytesList.length; i++) 5 + (i * 2),
-      if (hasAttachedPhoto) 5 + (textStreamBytesList.length * 2),
+      for (int p = 0; p < photoStreamBytesList.length; p++)
+        photoPagesStartObjId + (p * 2),
     ];
 
     // 1 0 obj: Catalog
@@ -2121,15 +2099,19 @@ class ReportDocumentExporter {
       writeAscii('\nendstream\nendobj\n');
     }
 
-    if (hasAttachedPhoto && photoStreamBytes != null) {
-      final photoPageObjId = 5 + (textStreamBytesList.length * 2);
+    // Documentation pages (pairs of Page + Contents Stream)
+    for (int p = 0; p < photoPages.length; p++) {
+      final photoPageObjId = photoPagesStartObjId + (p * 2);
       final photoStreamObjId = photoPageObjId + 1;
-      final imageObjId = photoPageObjId + 2;
+      final photoStreamBytes = photoStreamBytesList[p];
+      final xObjectEntries = photoPages[p].images
+          .map((imgRef) => '${imgRef.name} ${imageObjectsStartObjId + imgRef.photoIndex} 0 R')
+          .join(' ');
 
       offsets.add(pdfBuffer.length);
       writeAscii(
         '$photoPageObjId 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] '
-        '/Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Im1 $imageObjId 0 R >> >> '
+        '/Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << $xObjectEntries >> >> '
         '/Contents $photoStreamObjId 0 R >>\nendobj\n',
       );
 
@@ -2137,15 +2119,20 @@ class ReportDocumentExporter {
       writeAscii('$photoStreamObjId 0 obj\n<< /Length ${photoStreamBytes.length} >>\nstream\n');
       pdfBuffer.add(photoStreamBytes);
       writeAscii('\nendstream\nendobj\n');
+    }
 
+    // Image XObjects (1 per unique photo)
+    for (int j = 0; j < uniquePhotos.length; j++) {
+      final currentPhoto = uniquePhotos[j];
+      final imageObjId = imageObjectsStartObjId + j;
       offsets.add(pdfBuffer.length);
       writeAscii(
         '$imageObjId 0 obj\n<< /Type /XObject /Subtype /Image '
-        '/Width ${photoToUse.width} /Height ${photoToUse.height} '
+        '/Width ${currentPhoto.width} /Height ${currentPhoto.height} '
         '/ColorSpace /DeviceRGB /BitsPerComponent 8 '
-        '/Filter /DCTDecode /Length ${photoToUse.jpegBytes.length} >>\nstream\n',
+        '/Filter /DCTDecode /Length ${currentPhoto.jpegBytes.length} >>\nstream\n',
       );
-      pdfBuffer.add(photoToUse.jpegBytes);
+      pdfBuffer.add(currentPhoto.jpegBytes);
       writeAscii('\nendstream\nendobj\n');
     }
 
@@ -2165,21 +2152,15 @@ class ReportDocumentExporter {
   }
 
   /// Menghasilkan dokumen Word (.doc) yang dapat dibuka di Microsoft Word.
-  /// Foto lampiran otomatis disertakan dalam dokumen secara inline (Base64).
+  /// Foto lampiran otomatis disertakan pada bagian "Dokumentasi Kegiatan" secara inline (Base64)
+  /// tanpa mengulang judul, nama, tanggal, lokasi, atau metadata laporan lainnya.
   static Uint8List generateWordDocBytes(
     Map<String, dynamic> laporan, {
     ReportProcessedPhoto? photo,
     List<ReportProcessedPhoto> photos = const [],
     String? waktuUnduh,
   }) {
-    final List<ReportProcessedPhoto> allPhotos = [
-      ?photo,
-      ...photos,
-    ];
-    final uniquePhotos = <ReportProcessedPhoto>[];
-    for (final p in allPhotos) {
-      if (!uniquePhotos.contains(p)) uniquePhotos.add(p);
-    }
+    final uniquePhotos = _collectUniquePhotos(photo, photos);
 
     final judul = (laporan['judul'] ?? 'Laporan Kegiatan').toString();
     final jenis = (laporan['jenis'] ?? 'Laporan Penyuluhan').toString();
@@ -2223,21 +2204,33 @@ class ReportDocumentExporter {
                   lokasi: lokasi,
                 )
               : rawWordIsi);
-    final isi = cleanWordIsi.replaceAll('\n', '<br/>');
+
+    final safeJudul = _escapeHtml(judul);
+    final safeJenis = _escapeHtml(jenis);
+    final safePelapor = _escapeHtml(pelapor);
+    final safeTanggal = _escapeHtml(tanggal);
+    final safeLokasi = _escapeHtml(lokasi);
+    final safeStatus = _escapeHtml(status);
+    final safeKoordinat =
+        lat.isNotEmpty && lng.isNotEmpty ? _escapeHtml('$lat, $lng') : '-';
+    final safeWaktuUnduh =
+        (waktuUnduh != null && waktuUnduh.isNotEmpty) ? _escapeHtml(waktuUnduh) : '';
+    final isi = _escapeHtml(cleanWordIsi).replaceAll('\n', '<br/>');
 
     String monitoringHtmlSection = '';
     if (isMonitoring) {
       String pickMon(String key, [String fallback = '-']) {
         final v = laporan[key] ?? monitoringMap[key];
-        return (v != null && v.toString().trim().isNotEmpty)
+        final raw = (v != null && v.toString().trim().isNotEmpty)
             ? v.toString().trim()
             : fallback;
+        return _escapeHtml(raw);
       }
 
       final monCalc = MonitoringCalculator.calculate(
         target: laporan['target_value'] ?? monitoringMap['target_value'],
         actual: laporan['actual_value'] ?? monitoringMap['actual_value'],
-        unit: pickMon('target_unit', 'satuan'),
+        unit: (laporan['target_unit'] ?? monitoringMap['target_unit'] ?? 'satuan').toString(),
       );
       monitoringHtmlSection = '''
   <div class="section-title">RINGKASAN TARGET &amp; CAPAIAN MONITORING:</div>
@@ -2246,11 +2239,11 @@ class ReportDocumentExporter {
     <tr><td><b>Periode Monitoring</b></td><td>${pickMon('monitoring_period')}</td></tr>
     <tr><td><b>Petugas / Pelaksana</b></td><td>${pickMon('officer_name', pelapor)}</td></tr>
     <tr><td><b>Periode Target</b></td><td>${pickMon('target_period')}</td></tr>
-    <tr><td><b>Target Direncanakan</b></td><td>${monCalc.formattedTarget}</td></tr>
-    <tr><td><b>Hasil Aktual</b></td><td>${monCalc.formattedActual}</td></tr>
-    <tr><td><b>Persentase Capaian</b></td><td><b>${monCalc.formattedPercentage}</b></td></tr>
-    <tr><td><b>Sisa Target</b></td><td>${monCalc.formattedRemaining}</td></tr>
-    <tr><td><b>Status Pencapaian</b></td><td><b>${monCalc.status}</b></td></tr>
+    <tr><td><b>Target Direncanakan</b></td><td>${_escapeHtml(monCalc.formattedTarget)}</td></tr>
+    <tr><td><b>Hasil Aktual</b></td><td>${_escapeHtml(monCalc.formattedActual)}</td></tr>
+    <tr><td><b>Persentase Capaian</b></td><td><b>${_escapeHtml(monCalc.formattedPercentage)}</b></td></tr>
+    <tr><td><b>Sisa Target</b></td><td>${_escapeHtml(monCalc.formattedRemaining)}</td></tr>
+    <tr><td><b>Status Pencapaian</b></td><td><b>${_escapeHtml(monCalc.status)}</b></td></tr>
   </table>
 ''';
     }
@@ -2258,21 +2251,22 @@ class ReportDocumentExporter {
     String photoHtmlSection = '';
     if (uniquePhotos.isNotEmpty) {
       final buffer = StringBuffer();
-      buffer.writeln('  <div class="section-title">LAMPIRAN FOTO DOKUMENTASI KEGIATAN:</div>');
+      buffer.writeln(
+        '  <div class="section-title" style="margin-top: 28px; font-size: 13pt; border-bottom: 1.5px solid #245C3A; padding-bottom: 4px;">Dokumentasi Kegiatan</div>',
+      );
       for (int i = 0; i < uniquePhotos.length; i++) {
         final currentPhoto = uniquePhotos[i];
         final b64 = base64Encode(currentPhoto.jpegBytes);
-        final label = uniquePhotos.length > 1
-            ? 'Dokumentasi Foto ${i + 1} Resmi'
-            : 'Dokumentasi Resmi';
+        final fitted = _fitPhotoSize(
+          currentPhoto,
+          maxWidth: 500,
+          maxHeight: 380,
+        );
+        final wPx = fitted.width.round();
+        final hPx = fitted.height.round();
         buffer.writeln('''
-  <div class="photo-box" style="text-align: center; border: 1px solid #DCE6DC; padding: 14px; background: #FFFFFF; margin-bottom: 20px; border-radius: 6px;">
-    <img src="data:image/jpeg;base64,$b64" style="max-width: 520px; max-height: 400px; border-radius: 6px; border: 1px solid #B0C4B5;" /><br/>
-    <p style="font-size: 9.5pt; color: #4A5568; margin-top: 8px; line-height: 1.4;">
-      <b>$label:</b> $judul<br/>
-      <b>Lokasi:</b> $lokasi &nbsp;|&nbsp; <b>Titik Koordinat:</b> ${lat.isNotEmpty ? '$lat, $lng' : '-'}<br/>
-      ${waktuUnduh != null && waktuUnduh.isNotEmpty ? '<b>Waktu Diunduh & Dicetak:</b> $waktuUnduh' : ''}
-    </p>
+  <div class="photo-box" style="text-align: center; margin: 16px 0;">
+    <img src="data:image/jpeg;base64,$b64" width="$wPx" height="$hPx" style="width: ${wPx}px; height: ${hPx}px; border: 1px solid #DCE6DC;" />
   </div>
 ''');
       }
@@ -2285,7 +2279,7 @@ class ReportDocumentExporter {
       xmlns="http://www.w3.org/TR/REC-html40">
 <head>
   <meta charset="utf-8">
-  <title>$judul</title>
+  <title>$safeJudul</title>
   <style>
     body { font-family: Arial, sans-serif; font-size: 11pt; color: #1E2923; line-height: 1.5; }
     .kop { text-align: center; border-bottom: 3px solid #245C3A; padding-bottom: 10px; margin-bottom: 20px; }
@@ -2304,26 +2298,26 @@ class ReportDocumentExporter {
     <h3>CABANG DINAS KEHUTANAN WILAYAH V GARUT</h3>
     <p>Laporan Resmi Kegiatan Lapangan &amp; Penyuluhan Kehutanan</p>
   </div>
-  <h3 style="color:#245C3A; margin-bottom:6px;">$jenis</h3>
-  <h2 style="margin-top:0;">$judul</h2>
+  <h3 style="color:#245C3A; margin-bottom:6px;">$safeJenis</h3>
+  <h2 style="margin-top:0;">$safeJudul</h2>
   <table class="meta">
-    <tr><td width="32%"><b>Nama Pegawai / Penyuluh</b></td><td>$pelapor</td></tr>
-    <tr><td><b>Tanggal Laporan</b></td><td>$tanggal</td></tr>
-    <tr><td><b>Lokasi Kegiatan</b></td><td>$lokasi</td></tr>
-    <tr><td><b>Titik Koordinat</b></td><td>${lat.isNotEmpty ? '$lat, $lng' : '-'}</td></tr>
-    <tr><td><b>Status Laporan</b></td><td>$status</td></tr>
-    <tr><td><b>Lampiran Foto</b></td><td>${photo != null ? 'Tersedia (Terlampir pada bagian bawah naskah)' : 'Tidak terlampir'}</td></tr>
-    ${waktuUnduh != null && waktuUnduh.isNotEmpty ? '<tr><td><b>Waktu Cetak/Unduh</b></td><td>$waktuUnduh</td></tr>' : ''}
+    <tr><td width="32%"><b>Nama Pegawai / Penyuluh</b></td><td>$safePelapor</td></tr>
+    <tr><td><b>Tanggal Laporan</b></td><td>$safeTanggal</td></tr>
+    <tr><td><b>Lokasi Kegiatan</b></td><td>$safeLokasi</td></tr>
+    <tr><td><b>Titik Koordinat</b></td><td>$safeKoordinat</td></tr>
+    <tr><td><b>Status Laporan</b></td><td>$safeStatus</td></tr>
+    <tr><td><b>Lampiran Foto</b></td><td>${uniquePhotos.isNotEmpty ? 'Tersedia (${uniquePhotos.length} foto terlampir pada bagian Dokumentasi Kegiatan)' : 'Tidak terlampir'}</td></tr>
+    ${safeWaktuUnduh.isNotEmpty ? '<tr><td><b>Waktu Cetak/Unduh</b></td><td>$safeWaktuUnduh</td></tr>' : ''}
   </table>
   $monitoringHtmlSection
   <div class="section-title">${isMonitoring ? 'EVALUASI &amp; TINDAK LANJUT MONITORING (12 BAGIAN):' : 'URAIAN &amp; HASIL KEGIATAN:'}</div>
   <div class="content-box">$isi</div>
-  $photoHtmlSection
   <div class="sign">
-    <p>Garut, $tanggal<br/><b>Penyuluh / Petugas Pelaksana,</b></p>
+    <p>Garut, $safeTanggal<br/><b>Penyuluh / Petugas Pelaksana,</b></p>
     <br/><br/>
-    <p><b><u>$pelapor</u></b></p>
+    <p><b><u>$safePelapor</u></b></p>
   </div>
+  $photoHtmlSection
 </body>
 </html>
 ''';
