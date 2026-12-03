@@ -557,6 +557,7 @@ class KthService {
 
     for (final doc in pendingDocs) {
       try {
+        if (kIsWeb) continue;
         final kthId = doc['kth_id'] as int;
         final filePath = (doc['local_file_path'] ?? '').toString();
         if (filePath.isEmpty || !File(filePath).existsSync()) continue;

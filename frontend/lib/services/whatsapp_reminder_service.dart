@@ -6,7 +6,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../constants/api_constants.dart';
 import '../constants/jadwal_constants.dart';
-import 'connectivity_service.dart';
 
 class WhatsappReminderService {
   WhatsappReminderService._internal();
@@ -195,123 +194,75 @@ class WhatsappReminderService {
     }
   }
 
-  /// Menghitung Unix epoch timestamp (dalam detik) tepat pada saat pengingat harus berbunyi/terkirim
-  /// (yaitu: tanggal jadwal + waktu mulai - reminderMinutes) dalam zona waktu Asia/Jakarta (WIB)
-  static int calculateReminderUnixTimestamp(Map<String, dynamic> schedule) {
-    try {
-      final tanggalIso = (schedule['tanggalIso'] ?? schedule['date'] ?? '').toString();
-      final date = JadwalDateUtils.parseIsoDate(tanggalIso);
-      final timeStr = (schedule['waktu'] ?? schedule['start_time'] ?? schedule['time'] ?? '08:00').toString();
-      final parts = timeStr.split(':');
-      final hour = parts.isNotEmpty ? (int.tryParse(parts[0]) ?? 8) : 8;
-      final minute = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
-      final reminderMinutes =
-          int.tryParse((schedule['reminderMinutes'] ?? schedule['reminder_minutes'] ?? 30).toString()) ?? 30;
-
-      final schedWib = DateTime(date.year, date.month, date.day, hour, minute);
-      final reminderWib = schedWib.subtract(Duration(minutes: reminderMinutes));
-
-      final epochMillis = JadwalDateUtils.wibToEpochMillis(
-        reminderWib.year,
-        reminderWib.month,
-        reminderWib.day,
-        reminderWib.hour,
-        reminderWib.minute,
-        0,
-      );
-
-      return epochMillis ~/ 1000;
-    } catch (_) {
-      return 0;
-    }
-  }
-
-  /// Mengirim pesan pengingat langsung ke nomor WhatsApp penerima
-  /// menggunakan Fonnte API Gateway resmi dengan token dari sistem.
-  /// Jika [scheduleUnixTimestamp] diisi untuk waktu mendatang, Fonnte akan menjadwalkan
-  /// pesan dan otomatis mengirimkannya pada detik tersebut tanpa perlu aplikasi dibuka.
-  static Future<Map<String, dynamic>> sendViaFonnteGateway({
+  static Future<Map<String, dynamic>> _sendViaBackend({
     required String phone,
     required String message,
-    int? scheduleUnixTimestamp,
+    dynamic scheduleId,
   }) async {
     final cleanPhone = normalizePhoneNumber(phone);
     if (cleanPhone.isEmpty) {
       return {'success': false, 'reason': 'Nomor WhatsApp tidak valid'};
     }
 
-    try {
-      final nowSec = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-      final body = <String, String>{
+    final prefs = await SharedPreferences.getInstance();
+    final token = (prefs.getString('token') ?? '').trim();
+    if (token.isEmpty ||
+        token.startsWith('offline_') ||
+        token.startsWith('google_session_')) {
+      return {
+        'success': false,
+        'gateway': 'server',
+        'reason': 'Sesi login tidak valid untuk mengirim WhatsApp.',
         'target': cleanPhone,
-        'message': message,
-        'countryCode': '62',
       };
+    }
 
-      // Jika waktu reminder berada di masa depan (> 20 detik dari sekarang),
-      // jadwalkan di server Fonnte agar otomatis terkirim tanpa campur tangan user
-      if (scheduleUnixTimestamp != null && scheduleUnixTimestamp > (nowSec + 20)) {
-        body['schedule'] = scheduleUnixTimestamp.toString();
-      }
+    try {
+      final isServerSchedule = scheduleId != null &&
+          int.tryParse(scheduleId.toString()) != null;
+      final uri = isServerSchedule
+          ? Uri.parse('${ApiConstants.baseUrl}/api/schedules/$scheduleId/send-whatsapp')
+          : Uri.parse('${ApiConstants.baseUrl}/api/whatsapp/send-reminder');
 
       final response = await http.post(
-        Uri.parse('https://api.fonnte.com/send'),
+        uri,
         headers: {
-          'Authorization': ApiConstants.fonnteToken,
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
         },
-        body: body,
+        body: jsonEncode({
+          'target_phone': cleanPhone,
+          if (!isServerSchedule) 'message': message,
+        }),
       ).timeout(const Duration(seconds: 10));
 
-      final json = jsonDecode(response.body);
-      final isSuccess = response.statusCode == 200 && (json['status'] == true);
+      final decoded = jsonDecode(response.body);
+      final result = decoded is Map ? decoded : <String, dynamic>{};
+      final gatewayResult = result['gateway_result'];
+      final succeeded = response.statusCode == 200 &&
+          result['server_delivered'] == true;
 
-      if (isSuccess) {
-        return {
-          'success': true,
-          'gateway': 'fonnte',
-          'detail': json['detail'] ?? 'Pesan berhasil masuk antrean Fonnte',
-          'target': cleanPhone,
-          'response': json,
-        };
-      } else {
-        final reason = json['reason'] ?? json['message'] ?? 'Fonnte device belum siap';
-        return {
-          'success': false,
-          'gateway': 'fonnte',
-          'reason': reason,
-          'target': cleanPhone,
-        };
-      }
+      return {
+        'success': succeeded,
+        'gateway': 'server',
+        'reason': succeeded
+            ? null
+            : (gatewayResult is Map
+                ? (gatewayResult['reason'] ?? result['message'])
+                : result['message']) ??
+                'Pengiriman WhatsApp melalui server gagal.',
+        'target': cleanPhone,
+        'response': result,
+      };
     } catch (e) {
       return {
         'success': false,
-        'gateway': 'fonnte',
+        'gateway': 'server',
         'reason': e.toString(),
         'target': cleanPhone,
       };
     }
-  }
-
-  /// Menjadwalkan pengingat otomatis di server Fonnte secara langsung saat jadwal dibuat/diedit.
-  /// Pesan akan otomatis terkirim tepat waktu (misal 5 menit sebelum jam 10) tanpa harus pencet tombol apa pun!
-  Future<Map<String, dynamic>> scheduleAutomaticReminder(
-    Map<String, dynamic> schedule, {
-    String? targetPhone,
-  }) async {
-    final phone = await resolveTargetPhone(
-      explicitPhone: targetPhone,
-      schedule: schedule,
-    );
-    if (phone.isEmpty) return {'success': false, 'reason': 'Nomor WhatsApp kosong'};
-
-    final message = formatScheduleMessage(schedule);
-    final reminderTs = calculateReminderUnixTimestamp(schedule);
-
-    return await sendViaFonnteGateway(
-      phone: phone,
-      message: message,
-      scheduleUnixTimestamp: reminderTs,
-    );
   }
 
   /// Mengirim notifikasi konfirmasi pembuatan jadwal baru otomatis ke WhatsApp pengguna
@@ -326,13 +277,12 @@ class WhatsappReminderService {
     if (phone.isEmpty) return {'success': false, 'reason': 'Nomor WhatsApp kosong'};
 
     final message = formatScheduleCreatedMessage(schedule);
-    return await sendViaFonnteGateway(phone: phone, message: message);
+    return await _sendViaBackend(phone: phone, message: message);
   }
 
   /// Mengirim pengingat WhatsApp secara cerdas:
-  /// 1. Menggunakan Fonnte API Gateway otomatis (langsung terkirim ke WhatsApp pengguna tanpa perlu ketik/buka WhatsApp)
-  /// 2. Jika Fonnte offline / gagal: fallback ke endpoint server backend
-  /// 3. Jika offline total: fallback ke direct launch WhatsApp di perangkat
+  /// 1. Mengirim melalui endpoint backend dengan token akun.
+  /// 2. Jika gagal dan dipicu pengguna, membuka WhatsApp untuk pengiriman manual.
   Future<Map<String, dynamic>> sendOrLaunchReminder(
     Map<String, dynamic> schedule, {
     String? targetPhone,
@@ -362,86 +312,13 @@ class WhatsappReminderService {
 
     final message = formatScheduleMessage(schedule);
     final scheduleId = schedule['id'];
-    final isNumericId = int.tryParse(scheduleId.toString()) != null;
+    final serverResult = await _sendViaBackend(
+      phone: phone,
+      message: message,
+      scheduleId: scheduleId,
+    );
 
-    final isOnline = await ConnectivityService.instance.isOnline();
-    bool fonnteDelivered = false;
-
-    // 1. Jalur Utama: Otomatis kirim via Fonnte Gateway resmi
-    if (isOnline) {
-      final fonnteResult = await sendViaFonnteGateway(
-        phone: phone,
-        message: message,
-      );
-
-      if (fonnteResult['success'] == true) {
-        fonnteDelivered = true;
-      }
-    }
-
-    // 2. Jika via Fonnte Gateway langsung berhasil terkirim
-    if (fonnteDelivered) {
-      if (showFeedback && context != null && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Pengingat WhatsApp otomatis terkirim ke +$phone via Fonnte!',
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                  ),
-                ),
-              ],
-            ),
-            backgroundColor: const Color(0xFF245C3A),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-      return {
-        'success': true,
-        'gateway': 'fonnte',
-        'target': phone,
-      };
-    }
-
-    // 3. Jalur Kedua: Coba melalui endpoint server backend
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
-        !token.startsWith('offline_') &&
-        !token.startsWith('google_session_');
-
-    bool serverDelivered = false;
-    if (isOnline && isValidServerToken && isNumericId) {
-      try {
-        final url = Uri.parse('${ApiConstants.baseUrl}/api/schedules/$scheduleId/send-whatsapp');
-        final response = await http.post(
-          url,
-          headers: {
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode({
-            'target_phone': phone,
-          }),
-        ).timeout(const Duration(seconds: 8));
-
-        if (response.statusCode == 200) {
-          final resBody = jsonDecode(response.body);
-          if (resBody['server_delivered'] == true) {
-            serverDelivered = true;
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (serverDelivered) {
+    if (serverResult['success'] == true) {
       if (showFeedback && context != null && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -469,7 +346,7 @@ class WhatsappReminderService {
       };
     }
 
-    // 4. Fallback Terakhir: Buka aplikasi WhatsApp langsung di perangkat HANYA jika dipicu secara interaktif (showFeedback == true)
+    // Buka WhatsApp hanya untuk pengiriman manual yang dipicu pengguna.
     bool launched = false;
     if (showFeedback) {
       launched = await launchWhatsAppDirect(
@@ -507,7 +384,8 @@ class WhatsappReminderService {
 
     return {
       'success': launched,
-      'gateway': 'direct_whatsapp',
+      'gateway': launched ? 'direct_whatsapp' : 'server',
+      if (!launched) 'reason': serverResult['reason'],
       'target': phone,
     };
   }

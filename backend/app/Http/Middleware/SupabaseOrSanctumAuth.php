@@ -27,7 +27,7 @@ class SupabaseOrSanctumAuth
         // 1. Cek sesi/guard Sanctum terlebih dahulu (termasuk Sanctum::actingAs pada test)
         $sanctumUser = Auth::guard('sanctum')->user();
         if ($sanctumUser instanceof User) {
-            if (strtolower((string) ($sanctumUser->status ?? 'active')) === 'inactive') {
+            if (in_array(strtolower(trim((string) ($sanctumUser->status ?? 'aktif'))), ['nonaktif', 'inactive'], true)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Akun Anda dinonaktifkan. Hubungi administrator.',
@@ -66,7 +66,7 @@ class SupabaseOrSanctumAuth
         }
 
         $user = $this->resolveOrCreateLocalUser($email, $claims);
-        if (strtolower((string) ($user->status ?? 'active')) === 'inactive') {
+        if (in_array(strtolower(trim((string) ($user->status ?? 'aktif'))), ['nonaktif', 'inactive'], true)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Akun Anda dinonaktifkan. Hubungi administrator.',
@@ -229,7 +229,7 @@ class SupabaseOrSanctumAuth
             'email' => $email,
             'password' => Hash::make(Str::random(32)),
             'role' => 'user',
-            'status' => 'active',
+            'status' => 'Aktif',
             'avatar' => $avatar !== '' ? $avatar : null,
             'google_id' => $sub !== '' ? $sub : null,
         ]);

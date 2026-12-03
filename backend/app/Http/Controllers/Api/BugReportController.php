@@ -11,6 +11,55 @@ use Illuminate\Support\Facades\Log;
 
 class BugReportController extends Controller
 {
+    private function isAdmin($user): bool
+    {
+        return $user !== null &&
+            strtolower(trim((string) ($user->role ?? 'user'))) === 'admin';
+    }
+
+    private function ownsTicket($ticket, $user): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        if ($ticket->user_id !== null) {
+            return (int) $ticket->user_id === (int) $user->id;
+        }
+
+        $userEmail = strtolower(trim((string) ($user->email ?? '')));
+        $ticketEmail = strtolower(trim((string) ($ticket->reporter_email ?? '')));
+        if ($userEmail !== '' && $userEmail === $ticketEmail) {
+            return true;
+        }
+
+        $userPhone = preg_replace('/[^0-9]/', '', (string) ($user->whatsapp_number ?? $user->phone ?? ''));
+        if ($userPhone === '') {
+            return false;
+        }
+
+        foreach ([$ticket->reporter_phone ?? null, $ticket->whatsapp ?? null] as $ticketPhone) {
+            if ($ticketPhone !== null && $userPhone === preg_replace('/[^0-9]/', '', (string) $ticketPhone)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function ensureTicketAccess(Request $request, $ticket)
+    {
+        $user = $request->user();
+        if ($this->isAdmin($user) || $this->ownsTicket($ticket, $user)) {
+            return null;
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Akses ditolak. Tiket ini bukan milik Anda.',
+        ], 403);
+    }
+
     /**
      * Menyimpan tiket laporan masalah baru dari pengguna Phonebook
      * dan meneruskannya ke Discord via Bot API / Webhook dengan embed & tombol interaktif.
@@ -163,6 +212,10 @@ class BugReportController extends Controller
             ], 404);
         }
 
+        if ($denied = $this->ensureTicketAccess($request, $ticket)) {
+            return $denied;
+        }
+
         if ($ticket->discord_sent && !empty($ticket->discord_message_id)) {
             return response()->json([
                 'success' => true,
@@ -201,36 +254,27 @@ class BugReportController extends Controller
 
         $query = BugReport::query()->latest();
 
-        // Jika bukan admin, filter laporan milik dirinya sendiri berdasarkan user_id atau email/phone
-        if (!$user || $user->role !== 'admin') {
-            $query->where(function ($q) use ($user, $request) {
-                if ($user) {
-                    $q->where('user_id', $user->id)
-                      ->orWhere('reporter_email', $user->email);
-                    if (!empty($user->whatsapp_number)) {
-                        $q->orWhere('reporter_phone', $user->whatsapp_number)
-                          ->orWhere('whatsapp', $user->whatsapp_number);
-                    }
-                } else {
-                    // Jika diakses tanpa auth tapi mengirim email atau phone via query param
-                    $email = $request->query('email');
-                    $phone = $request->query('phone');
-                    if (!empty($email) || !empty($phone)) {
-                        if (!empty($email)) {
-                            $q->where('reporter_email', $email);
-                        }
-                        if (!empty($phone)) {
-                            $cleanPhone = preg_replace('/[^0-9]/', '', $phone);
-                            $q->orWhere('reporter_phone', $phone)
-                              ->orWhere('whatsapp', $phone)
-                              ->orWhere('reporter_phone', $cleanPhone)
-                              ->orWhere('whatsapp', $cleanPhone);
-                        }
-                    } else {
-                        // Tolak jika tidak ada pengenal pengguna sama sekali
-                        $q->whereRaw('1 = 0');
-                    }
-                }
+        if (!$this->isAdmin($user)) {
+            $query->where(function ($q) use ($user) {
+                $q->where('user_id', $user->id)
+                    ->orWhere(function ($legacy) use ($user) {
+                        $legacy->whereNull('user_id')
+                            ->where(function ($identity) use ($user) {
+                                $hasIdentity = false;
+                                if (!empty($user->email)) {
+                                    $identity->orWhere('reporter_email', $user->email);
+                                    $hasIdentity = true;
+                                }
+                                if (!empty($user->whatsapp_number)) {
+                                    $identity->orWhere('reporter_phone', $user->whatsapp_number)
+                                        ->orWhere('whatsapp', $user->whatsapp_number);
+                                    $hasIdentity = true;
+                                }
+                                if (!$hasIdentity) {
+                                    $identity->whereRaw('1 = 0');
+                                }
+                            });
+                    });
             });
         }
 
@@ -254,6 +298,10 @@ class BugReportController extends Controller
                 'success' => false,
                 'message' => 'Tiket tidak ditemukan',
             ], 404);
+        }
+
+        if ($denied = $this->ensureTicketAccess($request, $ticket)) {
+            return $denied;
         }
 
         return response()->json([

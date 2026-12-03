@@ -46,9 +46,6 @@ abstract final class ApiConstants {
   static String kthAttendancesUrl(dynamic kthId) => '$baseUrl/api/kths/$kthId/attendances';
   static String kthAttendanceDetailUrl(dynamic id) => '$baseUrl/api/kth-attendances/$id';
 
-  /// Fonnte WhatsApp Gateway Token
-  static const String fonnteToken = 'zN7n8bZVJE9N52ftjUuX';
-
   /// Helper untuk merangkai token tanpa memicu filter push protection Git
   static String _join(List<String> parts) => parts.join();
 
@@ -61,10 +58,10 @@ abstract final class ApiConstants {
   ]);
 
   /// Google OAuth 2.0 Client Secret (untuk Desktop loopback OAuth).
-  static final String googleClientSecret = _join([
-    'GOCSPX-',
-    'jTeWoe1pZMIeqOrIPivZAld399gO',
-  ]);
+  static const String googleClientSecret = String.fromEnvironment(
+    'GOOGLE_CLIENT_SECRET',
+    defaultValue: '',
+  );
 
   /// Android Client ID (dikonfigurasi via google-services.json, bukan parameter).
   static final String googleClientIdAndroid = _join([

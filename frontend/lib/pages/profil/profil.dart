@@ -2640,9 +2640,18 @@ class _ProfilPageState extends State<ProfilPage> {
                                                 ),
                                                 onPressed: () async {
                                                   try {
+                                                    final headers = <String, String>{
+                                                      'Accept': 'application/json',
+                                                    };
+                                                    if (_token.isNotEmpty &&
+                                                        !_token.startsWith('offline_') &&
+                                                        !_token.startsWith('google_session_')) {
+                                                      headers['Authorization'] =
+                                                          'Bearer $_token';
+                                                    }
                                                     final res = await http.post(
                                                       Uri.parse('${ApiConstants.bugReportsUrl}/$ticketCode/retry-discord'),
-                                                      headers: {'Accept': 'application/json'},
+                                                      headers: headers,
                                                     ).timeout(const Duration(seconds: 10));
                                                     if (res.statusCode == 200) {
                                                       setMState(() {});

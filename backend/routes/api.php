@@ -82,9 +82,11 @@ Route::get('/reports/{reportId}/photos/{photoId}/file', [ReportPhotoController::
 
 Route::get('/categories', [CategoryController::class, 'index']);
 Route::get('/categories/{id}', [CategoryController::class, 'show']);
-Route::post('/categories', [CategoryController::class, 'store']);
-Route::put('/categories/{id}', [CategoryController::class, 'update']);
-Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
+Route::middleware('auth.api')->group(function () {
+    Route::post('/categories', [CategoryController::class, 'store']);
+    Route::put('/categories/{id}', [CategoryController::class, 'update']);
+    Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
+});
 
 
 /*
@@ -110,9 +112,8 @@ Route::middleware('auth.api')->group(function () {
 |--------------------------------------------------------------------------
 */
 
-Route::post('/whatsapp/send-reminder', [ScheduleController::class, 'directSend']);
-
 Route::middleware('auth.api')->group(function () {
+    Route::post('/whatsapp/send-reminder', [ScheduleController::class, 'directSend']);
     Route::get('/schedules', [ScheduleController::class, 'index']);
     Route::get('/schedules/{id}', [ScheduleController::class, 'show']);
     Route::post('/schedules', [ScheduleController::class, 'store']);
@@ -144,11 +145,14 @@ Route::middleware('auth.api')->group(function () {
 |--------------------------------------------------------------------------
 */
 
-Route::middleware(['throttle:30,1'])->group(function () {
+Route::middleware(['auth.api', 'throttle:30,1'])->group(function () {
     Route::post('/bug-reports', [BugReportController::class, 'store']);
     Route::get('/bug-reports', [BugReportController::class, 'index']);
     Route::get('/bug-reports/{id}', [BugReportController::class, 'show']);
     Route::post('/bug-reports/{id}/retry-discord', [BugReportController::class, 'retryDiscord']);
+});
+
+Route::middleware(['throttle:30,1'])->group(function () {
     Route::match(['GET', 'POST'], '/bug-reports/{id}/action', [DiscordInteractionController::class, 'triggerAction']);
     Route::match(['GET', 'POST'], '/tickets/{ticketCode}/action', [DiscordInteractionController::class, 'triggerAction']);
     Route::post('/discord/interactions', [DiscordInteractionController::class, 'handle']);
@@ -162,14 +166,24 @@ Route::middleware(['throttle:30,1'])->group(function () {
 Route::get('/app-update/latest', [AppUpdateController::class, 'latest']);
 Route::get('/app-update/check', [AppUpdateController::class, 'check']);
 Route::post('/app-update/check', [AppUpdateController::class, 'check']);
-Route::get('/app-update/history', [AppUpdateController::class, 'history']);
-Route::post('/app-update', [AppUpdateController::class, 'store']);
-Route::post('/app-update/{id}/publish', [AppUpdateController::class, 'publish']);
-Route::post('/app-update/{id}/unpublish', [AppUpdateController::class, 'unpublish']);
-Route::delete('/app-update/{id}', [AppUpdateController::class, 'destroy']);
-Route::post('/discord/send-update-panel', function () {
-    $res = \App\Services\DiscordAppUpdateService::sendControlPanelToChannel();
-    return response()->json($res, $res['success'] ? 200 : 500);
+Route::middleware('auth.api')->group(function () {
+    Route::get('/app-update/history', [AppUpdateController::class, 'history']);
+    Route::post('/app-update', [AppUpdateController::class, 'store']);
+    Route::post('/app-update/{id}/publish', [AppUpdateController::class, 'publish']);
+    Route::post('/app-update/{id}/unpublish', [AppUpdateController::class, 'unpublish']);
+    Route::delete('/app-update/{id}', [AppUpdateController::class, 'destroy']);
+    Route::post('/discord/send-update-panel', function (Request $request) {
+        $user = $request->user();
+        if (!$user || strtolower(trim((string) ($user->role ?? ''))) !== 'admin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak. Fitur ini khusus untuk Administrator.',
+            ], 403);
+        }
+
+        $res = \App\Services\DiscordAppUpdateService::sendControlPanelToChannel();
+        return response()->json($res, $res['success'] ? 200 : 500);
+    });
 });
 
 /*

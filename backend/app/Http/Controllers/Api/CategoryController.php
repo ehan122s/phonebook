@@ -9,6 +9,19 @@ use Illuminate\Support\Facades\Cache;
 
 class CategoryController extends Controller
 {
+    private function ensureAdmin(Request $request)
+    {
+        $user = $request->user();
+        if (!$user || strtolower(trim((string) ($user->role ?? ''))) !== 'admin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak. Fitur ini khusus untuk Administrator.',
+            ], 403);
+        }
+
+        return null;
+    }
+
     public function index()
     {
         $categories = Cache::remember('categories_all_v2', 600, function () {
@@ -41,6 +54,10 @@ class CategoryController extends Controller
 
     public function store(Request $request)
     {
+        if ($denied = $this->ensureAdmin($request)) {
+            return $denied;
+        }
+
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
@@ -58,6 +75,10 @@ class CategoryController extends Controller
 
     public function update(Request $request, $id)
     {
+        if ($denied = $this->ensureAdmin($request)) {
+            return $denied;
+        }
+
         $category = Category::find($id);
 
         if (!$category) {
@@ -82,8 +103,12 @@ class CategoryController extends Controller
         ]);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        if ($denied = $this->ensureAdmin($request)) {
+            return $denied;
+        }
+
         $category = Category::find($id);
 
         if (!$category) {

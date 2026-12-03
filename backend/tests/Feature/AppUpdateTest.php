@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\AppUpdate;
+use App\Models\User;
 use App\Services\DiscordAppUpdateService;
 use Carbon\Carbon;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class AppUpdateTest extends TestCase
@@ -101,8 +103,27 @@ class AppUpdateTest extends TestCase
         $update->delete();
     }
 
+    public function test_management_endpoints_require_admin_authentication()
+    {
+        $this->getJson('/api/app-update/history')->assertUnauthorized();
+        $this->postJson('/api/app-update', [])->assertUnauthorized();
+
+        Sanctum::actingAs(User::factory()->create([
+            'role' => 'user',
+            'status' => 'Aktif',
+        ]));
+
+        $this->getJson('/api/app-update/history')->assertForbidden();
+        $this->postJson('/api/app-update', [])->assertForbidden();
+    }
+
     public function test_store_endpoint_validates_https_and_semver()
     {
+        Sanctum::actingAs(User::factory()->create([
+            'role' => 'admin',
+            'status' => 'Aktif',
+        ]));
+
         // 1. URL bukan HTTPS
         $res = $this->postJson('/api/app-update', [
             'version' => '99.3.0',
@@ -128,6 +149,11 @@ class AppUpdateTest extends TestCase
 
     public function test_store_creates_and_publishes_update()
     {
+        Sanctum::actingAs(User::factory()->create([
+            'role' => 'admin',
+            'status' => 'Aktif',
+        ]));
+
         $res = $this->postJson('/api/app-update', [
             'version' => '99.4.0',
             'title' => 'Pembaruan Sukses',

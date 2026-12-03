@@ -126,16 +126,20 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
     }
 
     // 5. Tukar kode otorisasi dengan Access Token ke endpoint resmi Google
+    final tokenRequestBody = <String, String>{
+      'code': code,
+      'client_id': ApiConstants.googleClientIdWeb,
+      'redirect_uri': redirectUri,
+      'grant_type': 'authorization_code',
+    };
+    if (ApiConstants.googleClientSecret.isNotEmpty) {
+      tokenRequestBody['client_secret'] = ApiConstants.googleClientSecret;
+    }
+
     final tokenResponse = await http.post(
       Uri.parse('https://oauth2.googleapis.com/token'),
       headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: {
-        'code': code,
-        'client_id': ApiConstants.googleClientIdWeb,
-        'client_secret': ApiConstants.googleClientSecret,
-        'redirect_uri': redirectUri,
-        'grant_type': 'authorization_code',
-      },
+      body: tokenRequestBody,
     );
 
     final tokenData = jsonDecode(tokenResponse.body);

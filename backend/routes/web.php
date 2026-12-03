@@ -27,4 +27,4 @@ Route::get('/privacy-policy', function () {
 // Halaman Admin Laravel untuk Manajemen Jenis Laporan Dinamis
 Route::get('/admin/report-templates', function () {
     return view('admin.report_templates');
-})->name('admin.report-templates');
+})->middleware('auth')->name('admin.report-templates');

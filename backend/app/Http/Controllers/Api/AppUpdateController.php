@@ -10,6 +10,19 @@ use Illuminate\Support\Facades\Validator;
 
 class AppUpdateController extends Controller
 {
+    private function ensureAdmin(Request $request)
+    {
+        $user = $request->user();
+        if (!$user || strtolower(trim((string) ($user->role ?? ''))) !== 'admin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak. Fitur ini khusus untuk Administrator.',
+            ], 403);
+        }
+
+        return null;
+    }
+
     /**
      * Mengambil informasi update aplikasi terbaru yang sudah dipublikasikan.
      */
@@ -49,6 +62,10 @@ class AppUpdateController extends Controller
      */
     public function history(Request $request)
     {
+        if ($denied = $this->ensureAdmin($request)) {
+            return $denied;
+        }
+
         $limit = min((int) ($request->query('limit', 15)), 50);
         $updates = AppUpdate::published()
             ->orderByDesc('published_at')
@@ -67,6 +84,10 @@ class AppUpdateController extends Controller
      */
     public function store(Request $request)
     {
+        if ($denied = $this->ensureAdmin($request)) {
+            return $denied;
+        }
+
         $validator = Validator::make($request->all(), [
             'version' => ['required', 'string', 'max:32', 'regex:/^[0-9]+(\.[0-9]+)*(\+[0-9]+)?$/'],
             'title' => ['required', 'string', 'max:255'],
@@ -116,6 +137,10 @@ class AppUpdateController extends Controller
      */
     public function publish(Request $request, $id)
     {
+        if ($denied = $this->ensureAdmin($request)) {
+            return $denied;
+        }
+
         $update = AppUpdate::find($id);
         if (!$update) {
             return response()->json([
@@ -143,6 +168,10 @@ class AppUpdateController extends Controller
      */
     public function unpublish(Request $request, $id)
     {
+        if ($denied = $this->ensureAdmin($request)) {
+            return $denied;
+        }
+
         $update = AppUpdate::find($id);
         if (!$update) {
             return response()->json([
@@ -166,6 +195,10 @@ class AppUpdateController extends Controller
      */
     public function destroy(Request $request, $id)
     {
+        if ($denied = $this->ensureAdmin($request)) {
+            return $denied;
+        }
+
         $update = AppUpdate::find($id);
         if (!$update) {
             return response()->json([

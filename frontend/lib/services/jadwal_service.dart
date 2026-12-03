@@ -694,10 +694,6 @@ class JadwalService {
         rawWa.toString().toLowerCase() == 'true';
     if (enableWa) {
       WhatsappReminderService.instance
-          .scheduleAutomaticReminder(item)
-          .catchError((_) => <String, dynamic>{});
-
-      WhatsappReminderService.instance
           .sendScheduleCreatedNotification(item)
           .catchError((_) => <String, dynamic>{});
     }
@@ -809,10 +805,6 @@ class JadwalService {
         rawWa == '1' ||
         rawWa.toString().toLowerCase() == 'true';
     if (enableWa) {
-      WhatsappReminderService.instance
-          .scheduleAutomaticReminder(item)
-          .catchError((_) => <String, dynamic>{});
-
       WhatsappReminderService.instance
           .sendScheduleCreatedNotification(item)
           .catchError((_) => <String, dynamic>{});

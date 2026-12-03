@@ -215,13 +215,13 @@ class _KthDetailPageState extends State<KthDetailPage> {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
-      withData: true,
+      withData: kIsWeb,
     );
     if (picked == null || picked.files.isEmpty || !mounted) return;
 
     final pf = picked.files.first;
     Uint8List? bytes = pf.bytes;
-    if (bytes == null && pf.path != null) {
+    if (bytes == null && !kIsWeb && pf.path != null) {
       bytes = await File(pf.path!).readAsBytes();
     }
     if (bytes == null || !mounted) return;
