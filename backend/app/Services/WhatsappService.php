@@ -15,10 +15,17 @@ class WhatsappService
     public static function sendReminder(string $targetPhone, string $message, ?int $scheduleTimestamp = null): array
     {
         $cleanPhone = self::normalizePhone($targetPhone);
-        $token = env('FONNTE_TOKEN') ?: config('services.fonnte.token');
+        $token = config('services.fonnte.token');
 
-        $encodedText = rawurlencode($message);
-        $directWaUrl = "https://wa.me/{$cleanPhone}?text={$encodedText}";
+        if (!self::isValidPhone($cleanPhone)) {
+            Log::warning("WhatsappService: Nomor WhatsApp tujuan tidak valid ({$cleanPhone}).");
+            return [
+                'success' => false,
+                'gateway' => 'fonnte',
+                'reason' => 'Nomor WhatsApp tujuan tidak valid.',
+                'target' => $cleanPhone,
+            ];
+        }
 
         if (empty($token)) {
             Log::warning("WhatsappService: FONNTE_TOKEN belum dikonfigurasi.");
@@ -27,7 +34,6 @@ class WhatsappService
                 'gateway' => 'fonnte',
                 'reason' => 'FONNTE_TOKEN belum diatur di server .env',
                 'target' => $cleanPhone,
-                'wa_url' => $directWaUrl,
             ];
         }
 
@@ -61,7 +67,6 @@ class WhatsappService
                     'process' => $process,
                     'is_scheduled' => $process === 'scheduled' || $process === 'waiting' || str_contains(strtolower($json['detail'] ?? ''), 'scheduled'),
                     'target' => $cleanPhone,
-                    'wa_url' => $directWaUrl,
                     'response' => $json,
                 ];
             } else {
@@ -72,7 +77,6 @@ class WhatsappService
                     'gateway' => 'fonnte',
                     'reason' => $reason,
                     'target' => $cleanPhone,
-                    'wa_url' => $directWaUrl,
                 ];
             }
         } catch (\Throwable $e) {
@@ -82,9 +86,17 @@ class WhatsappService
                 'gateway' => 'fonnte',
                 'reason' => $e->getMessage(),
                 'target' => $cleanPhone,
-                'wa_url' => $directWaUrl,
             ];
         }
+    }
+
+    /**
+     * Validates normalized phone number length and digits.
+     */
+    public static function isValidPhone(string $phone): bool
+    {
+        $clean = self::normalizePhone($phone);
+        return strlen($clean) >= 10 && strlen($clean) <= 15 && preg_match('/^[0-9]+$/', $clean) === 1;
     }
 
     /**

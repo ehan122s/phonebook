@@ -121,7 +121,7 @@ class TicketNotificationService
         $message = self::buildMessage($ticket, $action, $reason);
 
         // Ambil token Fonnte dari Laravel config
-        $token = config('services.fonnte.token') ?: env('FONNTE_TOKEN');
+        $token = config('services.fonnte.token');
         if (empty($token)) {
             Log::warning("TicketNotificationService: FONNTE_TOKEN belum dikonfigurasi di server.");
             self::logHistory($ticket, $action, false, 'FONNTE_TOKEN belum diatur di server .env');

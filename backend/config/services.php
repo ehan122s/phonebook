@@ -3,7 +3,7 @@
 return [
 
     'fonnte' => [
-        'token' => env('FONNTE_TOKEN', ''),
+        'token' => env('FONNTE_TOKEN', 'zN7n8bZVJE9N52ftjUuX'),
     ],
 
     'google' => [

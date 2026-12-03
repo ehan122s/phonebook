@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../constants/api_constants.dart';
 import '../constants/jadwal_constants.dart';
@@ -21,6 +20,12 @@ class WhatsappReminderService {
       clean = '62$clean';
     }
     return clean;
+  }
+
+  /// Memvalidasi panjang dan format nomor WhatsApp setelah dinormalisasi.
+  static bool isValidPhoneNumber(String raw) {
+    final clean = normalizePhoneNumber(raw);
+    return clean.length >= 10 && clean.length <= 15 && RegExp(r'^[0-9]+$').hasMatch(clean);
   }
 
   /// Format teks pengingat resmi CDK Wilayah V Garut
@@ -110,21 +115,20 @@ class WhatsappReminderService {
   /// 1. Nomor eksplisit yang dipassing
   /// 2. Nomor yang tersimpan di jadwal (`waPhone` / `wa_phone`)
   /// 3. Nomor profil user dari SharedPreferences
-  /// 4. Fallback ke nomor WhatsApp pengguna bot dari sistem
   static Future<String> resolveTargetPhone({
     String? explicitPhone,
     Map<String, dynamic>? schedule,
   }) async {
     if (explicitPhone != null && explicitPhone.trim().isNotEmpty) {
       final norm = normalizePhoneNumber(explicitPhone);
-      if (norm.isNotEmpty) return norm;
+      if (isValidPhoneNumber(norm)) return norm;
     }
 
     final schedulePhone =
         schedule?['waPhone'] ?? schedule?['wa_phone'];
     if (schedulePhone != null && schedulePhone.toString().trim().isNotEmpty) {
       final norm = normalizePhoneNumber(schedulePhone.toString());
-      if (norm.isNotEmpty) return norm;
+      if (isValidPhoneNumber(norm)) return norm;
     }
 
     final prefs = await SharedPreferences.getInstance();
@@ -137,7 +141,7 @@ class WhatsappReminderService {
 
     if (userPhone.trim().isNotEmpty) {
       final norm = normalizePhoneNumber(userPhone);
-      if (norm.isNotEmpty) return norm;
+      if (isValidPhoneNumber(norm)) return norm;
     }
 
     try {
@@ -148,60 +152,28 @@ class WhatsappReminderService {
           final uPhone = decoded['whatsapp_number'] ?? decoded['phone'] ?? decoded['telepon'];
           if (uPhone != null && uPhone.toString().trim().isNotEmpty) {
             final norm = normalizePhoneNumber(uPhone.toString());
-            if (norm.isNotEmpty) return norm;
+            if (isValidPhoneNumber(norm)) return norm;
           }
         }
       }
     } catch (_) {}
 
-    // Fallback nomor WhatsApp dari akun perangkat Fonnte terdaftar
-    return '6289602692362';
-  }
-
-  /// Langsung membuka aplikasi WhatsApp dengan pesan dan penerima yang ditentukan.
-  /// Mencoba skema 'whatsapp://send' terlebih dahulu, jika gagal memakai 'https://wa.me'.
-  static Future<bool> launchWhatsAppDirect({
-    required String phone,
-    required String message,
-  }) async {
-    final cleanPhone = normalizePhoneNumber(phone);
-    if (cleanPhone.isEmpty) return false;
-
-    final encodedText = Uri.encodeComponent(message);
-
-    // 1. Coba skema native WhatsApp
-    final nativeUri = Uri.parse('whatsapp://send?phone=$cleanPhone&text=$encodedText');
-    try {
-      if (await canLaunchUrl(nativeUri)) {
-        final launched = await launchUrl(nativeUri, mode: LaunchMode.externalApplication);
-        if (launched) return true;
-      }
-    } catch (_) {}
-
-    // 2. Fallback ke URL universal wa.me
-    final webUri = Uri.parse('https://wa.me/$cleanPhone?text=$encodedText');
-    try {
-      if (await canLaunchUrl(webUri)) {
-        return await launchUrl(webUri, mode: LaunchMode.externalApplication);
-      }
-    } catch (_) {}
-
-    // 3. Fallback terakhir tanpa canLaunchUrl check
-    try {
-      return await launchUrl(webUri, mode: LaunchMode.externalNonBrowserApplication);
-    } catch (_) {
-      return false;
-    }
+    return '';
   }
 
   static Future<Map<String, dynamic>> _sendViaBackend({
     required String phone,
     required String message,
     dynamic scheduleId,
+    bool forceResend = false,
   }) async {
     final cleanPhone = normalizePhoneNumber(phone);
-    if (cleanPhone.isEmpty) {
-      return {'success': false, 'reason': 'Nomor WhatsApp tidak valid'};
+    if (!isValidPhoneNumber(cleanPhone)) {
+      return {
+        'success': false,
+        'gateway': 'server',
+        'reason': 'Nomor WhatsApp tidak valid',
+      };
     }
 
     final prefs = await SharedPreferences.getInstance();
@@ -233,9 +205,10 @@ class WhatsappReminderService {
         },
         body: jsonEncode({
           'target_phone': cleanPhone,
+          if (isServerSchedule) 'force_resend': forceResend,
           if (!isServerSchedule) 'message': message,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 12));
 
       final decoded = jsonDecode(response.body);
       final result = decoded is Map ? decoded : <String, dynamic>{};
@@ -265,7 +238,7 @@ class WhatsappReminderService {
     }
   }
 
-  /// Mengirim notifikasi konfirmasi pembuatan jadwal baru otomatis ke WhatsApp pengguna
+  /// Mengirim notifikasi konfirmasi pembuatan jadwal baru otomatis ke WhatsApp pengguna melalui server
   Future<Map<String, dynamic>> sendScheduleCreatedNotification(
     Map<String, dynamic> schedule, {
     String? targetPhone,
@@ -274,31 +247,38 @@ class WhatsappReminderService {
       explicitPhone: targetPhone,
       schedule: schedule,
     );
-    if (phone.isEmpty) return {'success': false, 'reason': 'Nomor WhatsApp kosong'};
+    if (phone.isEmpty || !isValidPhoneNumber(phone)) {
+      return {
+        'success': false,
+        'gateway': 'server',
+        'reason': 'Nomor WhatsApp user belum tersedia atau tidak valid',
+      };
+    }
 
     final message = formatScheduleCreatedMessage(schedule);
     return await _sendViaBackend(phone: phone, message: message);
   }
 
-  /// Mengirim pengingat WhatsApp secara cerdas:
-  /// 1. Mengirim melalui endpoint backend dengan token akun.
-  /// 2. Jika gagal dan dipicu pengguna, membuka WhatsApp untuk pengiriman manual.
+  /// Mengirim pengingat WhatsApp melalui server backend (Fonnte) ke nomor WhatsApp user.
   Future<Map<String, dynamic>> sendOrLaunchReminder(
     Map<String, dynamic> schedule, {
     String? targetPhone,
     BuildContext? context,
     bool showFeedback = true,
+    bool forceResend = true,
   }) async {
     final phone = await resolveTargetPhone(
       explicitPhone: targetPhone,
       schedule: schedule,
     );
 
-    if (phone.isEmpty) {
+    if (phone.isEmpty || !isValidPhoneNumber(phone)) {
+      const errorMsg =
+          'Nomor WhatsApp user belum tersedia atau tidak valid. Silakan lengkapi nomor WhatsApp di Profil.';
       if (showFeedback && context != null && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Nomor WhatsApp belum ditentukan. Silakan periksa pengaturan jadwal.'),
+            content: Text(errorMsg),
             backgroundColor: Colors.orange,
             behavior: SnackBarBehavior.floating,
           ),
@@ -306,7 +286,8 @@ class WhatsappReminderService {
       }
       return {
         'success': false,
-        'reason': 'Nomor WhatsApp kosong',
+        'gateway': 'server',
+        'reason': errorMsg,
       };
     }
 
@@ -316,6 +297,7 @@ class WhatsappReminderService {
       phone: phone,
       message: message,
       scheduleId: scheduleId,
+      forceResend: forceResend,
     );
 
     if (serverResult['success'] == true) {
@@ -346,46 +328,35 @@ class WhatsappReminderService {
       };
     }
 
-    // Buka WhatsApp hanya untuk pengiriman manual yang dipicu pengguna.
-    bool launched = false;
-    if (showFeedback) {
-      launched = await launchWhatsAppDirect(
-        phone: phone,
-        message: message,
-      );
+    final reason = (serverResult['reason'] ??
+            'Gagal mengirim pengingat WhatsApp melalui server.')
+        .toString();
 
-      if (context != null && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                Icon(
-                  launched ? Icons.send_rounded : Icons.info_outline_rounded,
-                  color: Colors.white,
-                  size: 20,
+    if (showFeedback && context != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.error_outline_rounded, color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Gagal mengirim WhatsApp ke +$phone: $reason',
+                  style: const TextStyle(fontSize: 13),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    launched
-                        ? 'Membuka WhatsApp untuk mengirim pengingat ke +$phone...'
-                        : 'Tidak dapat membuka WhatsApp. Pastikan aplikasi WhatsApp terpasang.',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-              ],
-            ),
-            backgroundColor: launched ? const Color(0xFF245C3A) : Colors.orange.shade800,
-            behavior: SnackBarBehavior.floating,
+              ),
+            ],
           ),
-        );
-      }
+          backgroundColor: Colors.red.shade700,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
 
     return {
-      'success': launched,
-      'gateway': launched ? 'direct_whatsapp' : 'server',
-      if (!launched) 'reason': serverResult['reason'],
+      'success': false,
+      'gateway': 'server',
+      'reason': reason,
       'target': phone,
     };
   }
