@@ -6,7 +6,6 @@ import '../constants/api_constants.dart';
 import '../constants/jadwal_constants.dart';
 import 'connectivity_service.dart';
 import 'notification_service.dart';
-import 'whatsapp_reminder_service.dart';
 
 class JadwalService {
   static const String legacyStorageKey = 'phonebook_jadwal_items_v1';
@@ -685,19 +684,6 @@ class JadwalService {
     await NotificationService.instance.addScheduleCreatedNotification(item);
     await NotificationService.instance.scheduleReminderForItem(item);
 
-    final dynamic rawWa =
-        item['enableWaNotification'] ?? item['enable_wa_notification'];
-    final bool enableWa = rawWa == null ||
-        rawWa == true ||
-        rawWa == 1 ||
-        rawWa == '1' ||
-        rawWa.toString().toLowerCase() == 'true';
-    if (enableWa) {
-      WhatsappReminderService.instance
-          .sendScheduleCreatedNotification(item)
-          .catchError((_) => <String, dynamic>{});
-    }
-
     return item;
   }
 
@@ -796,19 +782,6 @@ class JadwalService {
     await saveLocalSchedules(items);
 
     await NotificationService.instance.scheduleReminderForItem(item);
-
-    final dynamic rawWa =
-        item['enableWaNotification'] ?? item['enable_wa_notification'];
-    final bool enableWa = rawWa == null ||
-        rawWa == true ||
-        rawWa == 1 ||
-        rawWa == '1' ||
-        rawWa.toString().toLowerCase() == 'true';
-    if (enableWa) {
-      WhatsappReminderService.instance
-          .sendScheduleCreatedNotification(item)
-          .catchError((_) => <String, dynamic>{});
-    }
 
     return item;
   }

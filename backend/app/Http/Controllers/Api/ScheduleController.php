@@ -216,44 +216,51 @@ class ScheduleController extends Controller
         if ($enableWaNotification && !empty($schedule->reminder_at)) {
             try {
                 $targetPhone = $waPhone
-                    ?: ($request->user() ? ($request->user()->whatsapp_number ?: $request->user()->phone) : null)
-                    ?: '089602692362';
-                $reminderMsg = \App\Services\WhatsappService::formatReminderMessage(
-                    $schedule->title,
-                    $data['category'] ?? 'Kegiatan Dinas Kehutanan',
-                    Carbon::parse($dateOnly)->translatedFormat('l, d F Y'),
-                    $startTime ?: '08:00',
-                    $schedule->location ?: 'Wilayah Kerja CDK Wilayah V',
-                    $reminderMinutes,
-                    $schedule->description
-                );
-                $remTimestamp = $schedule->reminder_at instanceof Carbon
-                    ? $schedule->reminder_at->timestamp
-                    : Carbon::parse($schedule->reminder_at)->timestamp;
+                    ?: ($request->user() ? ($request->user()->whatsapp_number ?: $request->user()->phone ?: $request->user()->no_hp) : null);
 
-                $res = \App\Services\WhatsappService::sendReminder($targetPhone, $reminderMsg, $remTimestamp);
-
-                if (!empty($res['success'])) {
-                    if (!empty($res['is_scheduled'])) {
-                        $schedule->update([
-                            'whatsapp_status' => 'pending',
-                            'whatsapp_message_id' => $res['message_id'] ?? null,
-                            'whatsapp_error' => null,
-                        ]);
-                    } else {
-                        $schedule->update([
-                            'whatsapp_status' => 'sent',
-                            'whatsapp_sent' => true,
-                            'whatsapp_sent_at' => Carbon::now(self::TIMEZONE),
-                            'whatsapp_message_id' => $res['message_id'] ?? null,
-                            'whatsapp_error' => null,
-                        ]);
-                    }
-                } else {
+                if (empty($targetPhone) || !\App\Services\WhatsappService::isValidPhone((string) $targetPhone)) {
                     $schedule->update([
                         'whatsapp_status' => 'failed',
-                        'whatsapp_error' => $res['reason'] ?? 'Gagal mendaftarkan pengingat ke Fonnte Gateway',
+                        'whatsapp_error' => 'Nomor WhatsApp penerima belum tersedia atau tidak valid',
                     ]);
+                } else {
+                    $reminderMsg = \App\Services\WhatsappService::formatReminderMessage(
+                        $schedule->title,
+                        $data['category'] ?? 'Kegiatan Dinas Kehutanan',
+                        Carbon::parse($dateOnly)->translatedFormat('l, d F Y'),
+                        $startTime ?: '08:00',
+                        $schedule->location ?: 'Wilayah Kerja CDK Wilayah V',
+                        $reminderMinutes,
+                        $schedule->description
+                    );
+                    $remTimestamp = $schedule->reminder_at instanceof Carbon
+                        ? $schedule->reminder_at->timestamp
+                        : Carbon::parse($schedule->reminder_at)->timestamp;
+
+                    $res = \App\Services\WhatsappService::sendReminder($targetPhone, $reminderMsg, $remTimestamp);
+
+                    if (!empty($res['success'])) {
+                        if (!empty($res['is_scheduled'])) {
+                            $schedule->update([
+                                'whatsapp_status' => 'pending',
+                                'whatsapp_message_id' => $res['message_id'] ?? null,
+                                'whatsapp_error' => null,
+                            ]);
+                        } else {
+                            $schedule->update([
+                                'whatsapp_status' => 'sent',
+                                'whatsapp_sent' => true,
+                                'whatsapp_sent_at' => Carbon::now(self::TIMEZONE),
+                                'whatsapp_message_id' => $res['message_id'] ?? null,
+                                'whatsapp_error' => null,
+                            ]);
+                        }
+                    } else {
+                        $schedule->update([
+                            'whatsapp_status' => 'failed',
+                            'whatsapp_error' => $res['reason'] ?? 'Gagal mendaftarkan pengingat ke Fonnte Gateway',
+                        ]);
+                    }
                 }
             } catch (\Throwable $e) {
                 $schedule->update([
@@ -357,44 +364,51 @@ class ScheduleController extends Controller
         if ($enableWaNotification && !empty($updateData['reminder_at'])) {
             try {
                 $targetPhone = $waPhone
-                    ?: ($request->user() ? ($request->user()->whatsapp_number ?: $request->user()->phone) : null)
-                    ?: '089602692362';
-                $reminderMsg = \App\Services\WhatsappService::formatReminderMessage(
-                    $title,
-                    $updateData['category'] ?? $schedule->category ?? 'Kegiatan Dinas Kehutanan',
-                    Carbon::parse($dateOnly)->translatedFormat('l, d F Y'),
-                    $startTime ?: '08:00',
-                    $updateData['location'] ?? $schedule->location ?? 'Wilayah Kerja CDK Wilayah V',
-                    $reminderMinutes,
-                    $updateData['description'] ?? $schedule->description
-                );
-                $remTimestamp = $updateData['reminder_at'] instanceof Carbon
-                    ? $updateData['reminder_at']->timestamp
-                    : Carbon::parse($updateData['reminder_at'])->timestamp;
+                    ?: ($request->user() ? ($request->user()->whatsapp_number ?: $request->user()->phone ?: $request->user()->no_hp) : null);
 
-                $res = \App\Services\WhatsappService::sendReminder($targetPhone, $reminderMsg, $remTimestamp);
-
-                if (!empty($res['success'])) {
-                    if (!empty($res['is_scheduled'])) {
-                        $schedule->update([
-                            'whatsapp_status' => 'pending',
-                            'whatsapp_message_id' => $res['message_id'] ?? null,
-                            'whatsapp_error' => null,
-                        ]);
-                    } else {
-                        $schedule->update([
-                            'whatsapp_status' => 'sent',
-                            'whatsapp_sent' => true,
-                            'whatsapp_sent_at' => Carbon::now(self::TIMEZONE),
-                            'whatsapp_message_id' => $res['message_id'] ?? null,
-                            'whatsapp_error' => null,
-                        ]);
-                    }
-                } else {
+                if (empty($targetPhone) || !\App\Services\WhatsappService::isValidPhone((string) $targetPhone)) {
                     $schedule->update([
                         'whatsapp_status' => 'failed',
-                        'whatsapp_error' => $res['reason'] ?? 'Gagal mendaftarkan pengingat ke Fonnte Gateway',
+                        'whatsapp_error' => 'Nomor WhatsApp penerima belum tersedia atau tidak valid',
                     ]);
+                } else {
+                    $reminderMsg = \App\Services\WhatsappService::formatReminderMessage(
+                        $title,
+                        $updateData['category'] ?? $schedule->category ?? 'Kegiatan Dinas Kehutanan',
+                        Carbon::parse($dateOnly)->translatedFormat('l, d F Y'),
+                        $startTime ?: '08:00',
+                        $updateData['location'] ?? $schedule->location ?? 'Wilayah Kerja CDK Wilayah V',
+                        $reminderMinutes,
+                        $updateData['description'] ?? $schedule->description
+                    );
+                    $remTimestamp = $updateData['reminder_at'] instanceof Carbon
+                        ? $updateData['reminder_at']->timestamp
+                        : Carbon::parse($updateData['reminder_at'])->timestamp;
+
+                    $res = \App\Services\WhatsappService::sendReminder($targetPhone, $reminderMsg, $remTimestamp);
+
+                    if (!empty($res['success'])) {
+                        if (!empty($res['is_scheduled'])) {
+                            $schedule->update([
+                                'whatsapp_status' => 'pending',
+                                'whatsapp_message_id' => $res['message_id'] ?? null,
+                                'whatsapp_error' => null,
+                            ]);
+                        } else {
+                            $schedule->update([
+                                'whatsapp_status' => 'sent',
+                                'whatsapp_sent' => true,
+                                'whatsapp_sent_at' => Carbon::now(self::TIMEZONE),
+                                'whatsapp_message_id' => $res['message_id'] ?? null,
+                                'whatsapp_error' => null,
+                            ]);
+                        }
+                    } else {
+                        $schedule->update([
+                            'whatsapp_status' => 'failed',
+                            'whatsapp_error' => $res['reason'] ?? 'Gagal mendaftarkan pengingat ke Fonnte Gateway',
+                        ]);
+                    }
                 }
             } catch (\Throwable $e) {
                 $schedule->update([
@@ -432,9 +446,7 @@ class ScheduleController extends Controller
     }
 
     /**
-     * Kirim pengingat WhatsApp untuk jadwal tertentu.
-     * Menggunakan gateway Fonnte (jika online) dan mengembalikan fallback wa_url
-     * sehingga aplikasi mobile dapat membuka WhatsApp langsung tanpa gagal.
+     * Kirim pengingat WhatsApp untuk jadwal tertentu melalui server Fonnte.
      */
     public function sendWhatsapp(Request $request, $id)
     {
@@ -443,8 +455,20 @@ class ScheduleController extends Controller
         if (!$schedule) {
             return response()->json([
                 'success' => false,
+                'server_delivered' => false,
                 'message' => 'Jadwal tidak ditemukan',
             ], 404);
+        }
+
+        if (!$request->boolean('force_resend') && ($schedule->whatsapp_sent || $schedule->whatsapp_status === 'sent')) {
+            return response()->json([
+                'success' => true,
+                'server_delivered' => true,
+                'already_sent' => true,
+                'message' => 'Pengingat WhatsApp sudah terkirim sebelumnya.',
+                'target_phone' => $schedule->wa_phone
+                    ?: ($request->user()->whatsapp_number ?: $request->user()->phone ?: $request->user()->no_hp),
+            ]);
         }
 
         $targetPhone = $request->input('target_phone')
@@ -453,10 +477,15 @@ class ScheduleController extends Controller
             ?: $request->user()->phone
             ?: $request->user()->no_hp;
 
-        if (empty($targetPhone)) {
+        if (empty($targetPhone) || !\App\Services\WhatsappService::isValidPhone((string) $targetPhone)) {
+            $schedule->update([
+                'whatsapp_status' => 'failed',
+                'whatsapp_error' => 'Nomor WhatsApp penerima belum tersedia atau tidak valid',
+            ]);
             return response()->json([
                 'success' => false,
-                'message' => 'Nomor WhatsApp belum ditentukan. Silakan isi nomor WhatsApp penerima.',
+                'server_delivered' => false,
+                'message' => 'Nomor WhatsApp belum tersedia atau tidak valid. Silakan lengkapi nomor WhatsApp penerima.',
             ], 422);
         }
 
@@ -479,8 +508,9 @@ class ScheduleController extends Controller
         );
 
         $result = \App\Services\WhatsappService::sendReminder($targetPhone, $message);
+        $delivered = !empty($result['success']);
 
-        if (!empty($result['success'])) {
+        if ($delivered) {
             $schedule->update([
                 'whatsapp_status' => 'sent',
                 'whatsapp_sent' => true,
@@ -491,36 +521,46 @@ class ScheduleController extends Controller
         } else {
             $schedule->update([
                 'whatsapp_status' => 'failed',
-                'whatsapp_error' => $result['reason'] ?? 'Gagal mengirim pengingat via WhatsApp Gateway',
+                'whatsapp_error' => $result['reason'] ?? 'Gagal mengirim pengingat via Fonnte Gateway',
             ]);
         }
 
         return response()->json([
-            'success' => true,
-            'server_delivered' => !empty($result['success']),
-            'message' => !empty($result['success'])
+            'success' => $delivered,
+            'server_delivered' => $delivered,
+            'message' => $delivered
                 ? 'Pengingat WhatsApp berhasil dikirim dari server!'
-                : 'Pengingat WhatsApp siap dikirim langsung melalui aplikasi WhatsApp.',
+                : ($result['reason'] ?? 'Gagal mengirim pengingat WhatsApp melalui server Fonnte.'),
             'gateway_result' => $result,
             'target_phone' => $result['target'] ?? $targetPhone,
-            'wa_url' => $result['wa_url'] ?? null,
             'message_text' => $message,
-        ]);
+        ], $delivered ? 200 : 502);
     }
 
     /**
-     * Pengiriman langsung pengingat WhatsApp (tes atau manual).
+     * Pengiriman langsung pengingat WhatsApp melalui server Fonnte.
      */
     public function directSend(Request $request)
     {
         $validated = $request->validate([
-            'target_phone' => 'required|string',
+            'target_phone' => 'nullable|string',
             'message' => 'nullable|string',
             'title' => 'nullable|string',
             'date' => 'nullable|string',
             'time' => 'nullable|string',
             'location' => 'nullable|string',
         ]);
+
+        $targetPhone = $validated['target_phone']
+            ?? ($request->user() ? ($request->user()->whatsapp_number ?: $request->user()->phone ?: $request->user()->no_hp) : null);
+
+        if (empty($targetPhone) || !\App\Services\WhatsappService::isValidPhone((string) $targetPhone)) {
+            return response()->json([
+                'success' => false,
+                'server_delivered' => false,
+                'message' => 'Nomor WhatsApp tujuan belum tersedia atau tidak valid.',
+            ], 422);
+        }
 
         $message = $validated['message'] ?? null;
         if (empty($message)) {
@@ -543,18 +583,18 @@ class ScheduleController extends Controller
             );
         }
 
-        $result = \App\Services\WhatsappService::sendReminder($validated['target_phone'], $message);
+        $result = \App\Services\WhatsappService::sendReminder($targetPhone, $message);
+        $delivered = !empty($result['success']);
 
         return response()->json([
-            'success' => true,
-            'server_delivered' => !empty($result['success']),
-            'message' => !empty($result['success'])
+            'success' => $delivered,
+            'server_delivered' => $delivered,
+            'message' => $delivered
                 ? 'Pesan WhatsApp berhasil dikirim dari server!'
-                : 'Pesan WhatsApp siap dikirim langsung via WhatsApp.',
+                : ($result['reason'] ?? 'Gagal mengirim pesan WhatsApp melalui server Fonnte.'),
             'gateway_result' => $result,
-            'target_phone' => $result['target'],
-            'wa_url' => $result['wa_url'],
+            'target_phone' => $result['target'] ?? $targetPhone,
             'message_text' => $message,
-        ]);
+        ], $delivered ? 200 : 502);
     }
 }

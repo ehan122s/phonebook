@@ -1017,10 +1017,17 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
         rawWa == 1 ||
         rawWa == '1' ||
         rawWa.toString().toLowerCase() == 'true';
-    if (enableWa) {
+    final bool alreadySentWa = item['whatsappSent'] == true ||
+        item['whatsapp_sent'] == true ||
+        item['whatsappStatus'] == 'sent' ||
+        item['whatsapp_status'] == 'sent';
+    final bool scheduledOnServer = (item['whatsappMessageId'] ?? item['whatsapp_message_id']) != null &&
+        (item['whatsappMessageId'] ?? item['whatsapp_message_id']).toString().trim().isNotEmpty;
+    if (enableWa && !alreadySentWa && !scheduledOnServer) {
       WhatsappReminderService.instance.sendOrLaunchReminder(
         item,
         showFeedback: false,
+        forceResend: false,
       ).catchError((_) => <String, dynamic>{});
     }
 
