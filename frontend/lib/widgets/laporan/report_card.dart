@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../constants/laporan_constants.dart';
 import '../../services/monitoring_calculator.dart';
 import 'monitoring_report_widgets.dart';
@@ -26,10 +27,15 @@ class ReportCard extends StatelessWidget {
     final String status = laporan['status'];
     final bool isOffline = laporan['isOffline'] == true;
     final String? syncStatus = laporan['syncStatus']?.toString();
-    final bool hasPhoto = (laporan['foto'] != null && laporan['foto'].toString().trim().isNotEmpty) ||
-        (laporan['localPhotoPath'] != null && laporan['localPhotoPath'].toString().trim().isNotEmpty) ||
+    final bool hasPhoto =
+        (laporan['foto'] != null &&
+            laporan['foto'].toString().trim().isNotEmpty) ||
+        (laporan['localPhotoPath'] != null &&
+            laporan['localPhotoPath'].toString().trim().isNotEmpty) ||
         (laporan['photos'] is List && (laporan['photos'] as List).isNotEmpty);
-    final int fileCount = (laporan['files'] is List) ? (laporan['files'] as List).length : 0;
+    final int fileCount = (laporan['files'] is List)
+        ? (laporan['files'] as List).length
+        : 0;
 
     final bool isMonitoring = MonitoringCalculator.isMonitoringReportType(
       laporan['jenis']?.toString(),
@@ -62,13 +68,23 @@ class ReportCard extends StatelessWidget {
       ),
     };
 
-    final cardBg = isDark ? const Color(0xFF1E2822) : LaporanColors.cardBackground;
-    final cardBorder = isDark ? const Color(0xFF2E3D34) : LaporanColors.borderCard;
-    final iconBg = isDark ? const Color(0xFF26352B) : LaporanColors.greenBackground;
-    final primaryGreen = isDark ? const Color(0xFF81C784) : LaporanColors.primary;
+    final cardBg = isDark
+        ? const Color(0xFF1E2822)
+        : LaporanColors.cardBackground;
+    final cardBorder = isDark
+        ? const Color(0xFF2E3D34)
+        : LaporanColors.borderCard;
+    final iconBg = isDark
+        ? const Color(0xFF26352B)
+        : LaporanColors.greenBackground;
+    final primaryGreen = isDark
+        ? const Color(0xFF81C784)
+        : LaporanColors.primary;
     final titleColor = isDark ? Colors.white : LaporanColors.textCard;
     final mutedColor = isDark ? Colors.white70 : LaporanColors.textMuted;
-    final dividerColor = isDark ? const Color(0xFF2E3D34) : LaporanColors.divider;
+    final dividerColor = isDark
+        ? const Color(0xFF2E3D34)
+        : LaporanColors.divider;
 
     return Container(
       width: double.infinity,
@@ -122,10 +138,7 @@ class ReportCard extends StatelessWidget {
                     const SizedBox(height: 5),
                     Text(
                       laporan['jenis'],
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: mutedColor,
-                      ),
+                      style: TextStyle(fontSize: 12, color: mutedColor),
                     ),
                   ],
                 ),
@@ -137,13 +150,17 @@ class ReportCard extends StatelessWidget {
                     Container(
                       margin: const EdgeInsets.only(right: 6),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 5,
+                        horizontal: 8,
+                        vertical: 6,
                       ),
                       decoration: BoxDecoration(
                         color: syncStatus == 'failed'
-                            ? (isDark ? const Color(0xFF3B1515) : Colors.red.shade50)
-                            : (isDark ? const Color(0xFF332005) : Colors.orange.shade50),
+                            ? (isDark
+                                  ? const Color(0xFF3B1515)
+                                  : Colors.red.shade50)
+                            : (isDark
+                                  ? const Color(0xFF332005)
+                                  : Colors.orange.shade50),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
@@ -155,20 +172,28 @@ class ReportCard extends StatelessWidget {
                                 : Icons.cloud_off_rounded,
                             size: 13,
                             color: syncStatus == 'failed'
-                                ? (isDark ? const Color(0xFFEF9A9A) : Colors.red.shade600)
-                                : (isDark ? const Color(0xFFFFB74D) : Colors.orange.shade700),
+                                ? (isDark
+                                      ? const Color(0xFFEF9A9A)
+                                      : Colors.red.shade600)
+                                : (isDark
+                                      ? const Color(0xFFFFB74D)
+                                      : Colors.orange.shade700),
                           ),
                           const SizedBox(width: 3),
                           Text(
                             syncStatus == 'failed'
-                                ? 'Gagal'
-                                : 'Offline',
+                                ? 'Gagal Kirim'
+                                : 'Belum Terkirim',
                             style: TextStyle(
-                              fontSize: 10,
+                              fontSize: 12,
                               fontWeight: FontWeight.bold,
                               color: syncStatus == 'failed'
-                                  ? (isDark ? const Color(0xFFEF9A9A) : Colors.red.shade600)
-                                  : (isDark ? const Color(0xFFFFB74D) : Colors.orange.shade700),
+                                  ? (isDark
+                                        ? const Color(0xFFEF9A9A)
+                                        : Colors.red.shade600)
+                                  : (isDark
+                                        ? const Color(0xFFFFB74D)
+                                        : Colors.orange.shade700),
                             ),
                           ),
                         ],
@@ -291,7 +316,7 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(20),
@@ -300,7 +325,7 @@ class _StatusBadge extends StatelessWidget {
         status,
         style: TextStyle(
           color: color,
-          fontSize: 11,
+          fontSize: 12,
           fontWeight: FontWeight.bold,
         ),
       ),
@@ -309,11 +334,7 @@ class _StatusBadge extends StatelessWidget {
 }
 
 class _InfoRow extends StatelessWidget {
-  const _InfoRow({
-    required this.icon,
-    required this.text,
-    this.iconSize = 16,
-  });
+  const _InfoRow({required this.icon, required this.text, this.iconSize = 16});
 
   final IconData icon;
   final String text;
@@ -371,12 +392,15 @@ class _ActionButtons extends StatelessWidget {
           icon: const Icon(Icons.visibility_outlined, size: 18),
           label: const Text('Lihat'),
           style: OutlinedButton.styleFrom(
-            foregroundColor: isDark ? const Color(0xFF81C784) : LaporanColors.primary,
-            side: BorderSide(color: isDark ? const Color(0xFF388E3C) : LaporanColors.outlineGreen),
-            padding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 12,
+            foregroundColor: isDark
+                ? const Color(0xFF81C784)
+                : LaporanColors.primary,
+            side: BorderSide(
+              color: isDark
+                  ? const Color(0xFF388E3C)
+                  : LaporanColors.outlineGreen,
             ),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(11),
             ),
@@ -388,14 +412,15 @@ class _ActionButtons extends StatelessWidget {
             icon: const Icon(Icons.edit_outlined, size: 18),
             label: const Text('Lanjutkan / Edit'),
             style: OutlinedButton.styleFrom(
-              foregroundColor: isDark ? const Color(0xFFFFB74D) : LaporanColors.statusProcess,
+              foregroundColor: isDark
+                  ? const Color(0xFFFFB74D)
+                  : LaporanColors.statusProcess,
               side: BorderSide(
-                color: isDark ? const Color(0xFF8D6E63) : LaporanColors.statusProcessBorder,
+                color: isDark
+                    ? const Color(0xFF8D6E63)
+                    : LaporanColors.statusProcessBorder,
               ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(11),
               ),
@@ -407,13 +432,12 @@ class _ActionButtons extends StatelessWidget {
             icon: const Icon(Icons.download_rounded, size: 18),
             label: const Text('Unduh'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: isDark ? const Color(0xFF285C2E) : LaporanColors.primary,
+              backgroundColor: isDark
+                  ? const Color(0xFF285C2E)
+                  : LaporanColors.primary,
               foregroundColor: Colors.white,
               elevation: 0,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(11),
               ),
@@ -425,12 +449,13 @@ class _ActionButtons extends StatelessWidget {
             icon: const Icon(Icons.delete_outline, size: 18),
             label: const Text('Hapus'),
             style: OutlinedButton.styleFrom(
-              foregroundColor: isDark ? const Color(0xFFEF9A9A) : Colors.red.shade700,
-              side: BorderSide(color: isDark ? const Color(0xFF5C2D32) : Colors.red.shade200),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
+              foregroundColor: isDark
+                  ? const Color(0xFFEF9A9A)
+                  : Colors.red.shade700,
+              side: BorderSide(
+                color: isDark ? const Color(0xFF5C2D32) : Colors.red.shade200,
               ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(11),
               ),

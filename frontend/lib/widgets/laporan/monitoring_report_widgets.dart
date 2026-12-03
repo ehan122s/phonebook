@@ -48,13 +48,26 @@ class MonitoringStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = _backgroundColor();
-    final fg = _foregroundColor();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark
+        ? switch (status) {
+            MonitoringCalculator.statusAchieved => const Color(0xFF1B3B22),
+            MonitoringCalculator.statusNotAchieved => const Color(0xFF3B2B11),
+            _ => const Color(0xFF3B1F22),
+          }
+        : _backgroundColor();
+    final fg = isDark
+        ? switch (status) {
+            MonitoringCalculator.statusAchieved => const Color(0xFFA5D6A7),
+            MonitoringCalculator.statusNotAchieved => const Color(0xFFFFCC80),
+            _ => const Color(0xFFEF9A9A),
+          }
+        : _foregroundColor();
 
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 8 : 10,
-        vertical: compact ? 4 : 5,
+        horizontal: compact ? 9 : 11,
+        vertical: compact ? 5 : 6,
       ),
       decoration: BoxDecoration(
         color: bg,
@@ -69,7 +82,7 @@ class MonitoringStatusBadge extends StatelessWidget {
           Text(
             status,
             style: TextStyle(
-              fontSize: compact ? 11 : 12,
+              fontSize: compact ? 12 : 12.5,
               fontWeight: FontWeight.w700,
               color: fg,
             ),
@@ -113,7 +126,8 @@ class MonitoringReportFormSections extends StatelessWidget {
     TextInputType? keyboardType,
     String? Function(String?)? validator,
     ValueChanged<String>? onChanged,
-  }) fieldBuilder;
+  })
+  fieldBuilder;
 
   const MonitoringReportFormSections({
     super.key,
@@ -341,7 +355,8 @@ class MonitoringReportFormSections extends StatelessWidget {
         _SubSectionHeader(
           badge: 'C',
           title: 'Hasil Aktual & Fakta Lapangan',
-          subtitle: 'Isi manual capaian nyata di lapangan (tidak terisi otomatis).',
+          subtitle:
+              'Isi manual capaian nyata di lapangan (tidak terisi otomatis).',
         ),
         const SizedBox(height: 10),
         fieldBuilder(
@@ -380,12 +395,18 @@ class MonitoringReportFormSections extends StatelessWidget {
             decoration: BoxDecoration(
               color: const Color(0xFFFFF3E0),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE65100).withValues(alpha: 0.45)),
+              border: Border.all(
+                color: const Color(0xFFE65100).withValues(alpha: 0.45),
+              ),
             ),
             child: const Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.warning_amber_rounded, size: 18, color: Color(0xFFE65100)),
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: 18,
+                  color: Color(0xFFE65100),
+                ),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -411,8 +432,7 @@ class MonitoringReportFormSections extends StatelessWidget {
         fieldBuilder(
           controller: fieldFactsController,
           label: 'Fakta / Kondisi Nyata di Lapangan *',
-          hint:
-              'Jelaskan kondisi objektif yang ditemukan di lapangan selama monitoring...',
+          hint: 'Jelaskan kondisi objektif yang ditemukan di lapangan selama monitoring...',
           maxLines: 3,
           validator: (val) => (val == null || val.trim().isEmpty)
               ? 'Fakta lapangan wajib diisi'
@@ -445,7 +465,8 @@ class MonitoringReportFormSections extends StatelessWidget {
         fieldBuilder(
           controller: recommendationsController,
           label: 'Rekomendasi Perbaikan *',
-          hint: 'Saran atau solusi teknis untuk mengatasi kendala di lapangan...',
+          hint:
+              'Saran atau solusi teknis untuk mengatasi kendala di lapangan...',
           maxLines: 3,
           validator: (val) => (val == null || val.trim().isEmpty)
               ? 'Rekomendasi perbaikan wajib diisi'
@@ -592,10 +613,13 @@ class _LiveCalculationPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF6FAF7),
+        color: isDark
+            ? const Color(0xFF1E2822)
+            : const Color(0xFFF6FAF7),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: LaporanColors.primary.withValues(alpha: 0.25),
@@ -606,13 +630,15 @@ class _LiveCalculationPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Perhitungan Capaian Otomatis',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF1F2937),
+                    color: isDark
+                        ? const Color(0xFFE8F2E8)
+                        : const Color(0xFF1F2937),
                   ),
                 ),
               ),
@@ -625,44 +651,39 @@ class _LiveCalculationPanel extends StatelessWidget {
             child: LinearProgressIndicator(
               value: calc.progressFraction,
               minHeight: 8,
-              backgroundColor: const Color(0xFFE5E7EB),
+              backgroundColor: isDark
+                  ? const Color(0xFF344238)
+                  : const Color(0xFFE5E7EB),
               valueColor: AlwaysStoppedAnimation<Color>(
                 calc.isAchieved
-                    ? LaporanColors.primary
+                    ? (isDark
+                        ? const Color(0xFFA5D6A7)
+                        : LaporanColors.primary)
                     : calc.isNotAchieved
-                        ? const Color(0xFFEF6C00)
-                        : const Color(0xFFC62828),
+                    ? const Color(0xFFEF6C00)
+                    : const Color(0xFFC62828),
               ),
             ),
           ),
           const SizedBox(height: 12),
           Row(
             children: [
-              _MetricCell(
-                label: 'Target',
-                value: calc.formattedTarget,
-              ),
-              _MetricCell(
-                label: 'Hasil Aktual',
-                value: calc.formattedActual,
-              ),
+              _MetricCell(label: 'Target', value: calc.formattedTarget),
+              _MetricCell(label: 'Hasil Aktual', value: calc.formattedActual),
               _MetricCell(
                 label: 'Capaian',
                 value: calc.formattedPercentage,
                 highlight: true,
               ),
-              _MetricCell(
-                label: 'Sisa Target',
-                value: calc.formattedRemaining,
-              ),
+              _MetricCell(label: 'Sisa Target', value: calc.formattedRemaining),
             ],
           ),
           const SizedBox(height: 8),
           Text(
             MonitoringCalculator.buildComparisonSummary(calc),
-            style: const TextStyle(
-              fontSize: 12,
-              color: Color(0xFF4B5563),
+            style: TextStyle(
+              fontSize: 13,
+              color: isDark ? const Color(0xFFD0DDD2) : const Color(0xFF37443A),
               height: 1.35,
             ),
           ),
@@ -685,26 +706,31 @@ class _MetricCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
-            style: const TextStyle(
-              fontSize: 11,
-              color: Color(0xFF6B7280),
+            style: TextStyle(
+              fontSize: 12.5,
+              color: isDark ? const Color(0xFFCFD8D1) : const Color(0xFF4B5A4E),
             ),
           ),
           const SizedBox(height: 2),
           Text(
             value,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 14,
               fontWeight: FontWeight.w700,
               color: highlight
-                  ? LaporanColors.primary
-                  : const Color(0xFF111827),
+                  ? (isDark
+                      ? const Color(0xFFA5D6A7)
+                      : LaporanColors.primary)
+                  : (isDark
+                        ? const Color(0xFFF1F5F2)
+                        : const Color(0xFF17231A)),
             ),
           ),
         ],
@@ -718,7 +744,11 @@ class MonitoringSummaryCard extends StatelessWidget {
 
   const MonitoringSummaryCard({super.key, required this.laporan});
 
-  String _pick(Map<String, dynamic> merged, String key, [String fallback = '-']) {
+  String _pick(
+    Map<String, dynamic> merged,
+    String key, [
+    String fallback = '-',
+  ]) {
     final direct = laporan[key];
     if (direct != null && direct.toString().trim().isNotEmpty) {
       return direct.toString().trim();
@@ -732,6 +762,7 @@ class MonitoringSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final merged = MonitoringCalculator.extractMonitoringMap(laporan);
     final unit = _pick(merged, 'target_unit', 'satuan');
     final calc = MonitoringCalculator.calculate(
@@ -765,19 +796,25 @@ class MonitoringSummaryCard extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: isDark ? const Color(0xFF1E2822) : Colors.white,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: LaporanColors.borderCard),
+            border: Border.all(
+              color: isDark
+                  ? const Color(0xFF344238)
+                  : LaporanColors.borderCard,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Ringkasan Laporan Monitoring',
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF1F2937),
+                  color: isDark
+                      ? const Color(0xFFE8F2E8)
+                      : const Color(0xFF1F2937),
                 ),
               ),
               const SizedBox(height: 10),
@@ -789,13 +826,20 @@ class MonitoringSummaryCard extends StatelessWidget {
               _SummaryRow(label: 'Nama Target', value: targetName),
               _SummaryRow(label: 'Keterangan Target', value: targetNotes),
               _SummaryRow(label: 'Target', value: calc.formattedTarget),
-              _SummaryRow(label: 'Hasil Aktual', value: '${calc.actualValue == null ? '-' : MonitoringCalculator.formatNumber(calc.actualValue)} $actualUnit'),
+              _SummaryRow(
+                label: 'Hasil Aktual',
+                value:
+                    '${calc.actualValue == null ? '-' : MonitoringCalculator.formatNumber(calc.actualValue)} $actualUnit',
+              ),
               _SummaryRow(label: 'Keterangan Hasil', value: actualNotes),
               const Divider(height: 18),
               _SummaryRow(label: 'Fakta Lapangan', value: fieldFacts),
               _SummaryRow(label: 'Kendala', value: obstacles),
               if (failureCauses != '-')
-                _SummaryRow(label: 'Penyebab Belum Tercapai', value: failureCauses),
+                _SummaryRow(
+                  label: 'Penyebab Belum Tercapai',
+                  value: failureCauses,
+                ),
               _SummaryRow(label: 'Rekomendasi', value: recommendations),
               _SummaryRow(label: 'Rencana Tindak Lanjut', value: followUpPlan),
               _SummaryRow(
@@ -818,6 +862,7 @@ class _SummaryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
@@ -825,18 +870,18 @@ class _SummaryRow extends StatelessWidget {
         children: [
           Text(
             label,
-            style: const TextStyle(
-              fontSize: 11.5,
+            style: TextStyle(
+              fontSize: 12.5,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF6B7280),
+              color: isDark ? const Color(0xFFCFD8D1) : const Color(0xFF4B5A4E),
             ),
           ),
           const SizedBox(height: 2),
           Text(
             value,
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF111827),
+            style: TextStyle(
+              fontSize: 14,
+              color: isDark ? const Color(0xFFF1F5F2) : const Color(0xFF17231A),
               height: 1.35,
             ),
           ),

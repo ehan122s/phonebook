@@ -353,11 +353,12 @@ class _AdminPageState extends State<AdminPage> {
       'judul': (report['title'] ?? 'Laporan Kegiatan').toString(),
       'pelapor': (user['name'] ?? report['user_name'] ?? 'Pengguna').toString(),
       'lokasi': (report['location'] ?? '-').toString(),
-      'kategori': (category['name'] ??
-              report['category_name'] ??
-              report['report_type'] ??
-              'Penyuluhan')
-          .toString(),
+      'kategori':
+          (category['name'] ??
+                  report['category_name'] ??
+                  report['report_type'] ??
+                  'Penyuluhan')
+              .toString(),
       'tanggal': tanggal,
       'status': status,
       'statusApi': statusApi,
@@ -532,6 +533,14 @@ class _AdminPageState extends State<AdminPage> {
 
   Future<void> _updateReportStatus(Map<String, dynamic> report) async {
     const statuses = ['draft', 'terkirim', 'diperiksa', 'disetujui', 'ditolak'];
+    String statusLabel(String status) => switch (status) {
+      'draft' => 'Draft',
+      'terkirim' => 'Terkirim',
+      'diperiksa' => 'Sedang Diperiksa',
+      'disetujui' => 'Disetujui',
+      'ditolak' => 'Ditolak',
+      _ => status,
+    };
     final selected = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -540,7 +549,7 @@ class _AdminPageState extends State<AdminPage> {
             .map(
               (status) => SimpleDialogOption(
                 onPressed: () => Navigator.pop(ctx, status),
-                child: Text(status[0].toUpperCase() + status.substring(1)),
+                child: Text(statusLabel(status)),
               ),
             )
             .toList(),
@@ -553,7 +562,11 @@ class _AdminPageState extends State<AdminPage> {
       await _fetchMonitoringData();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Status laporan diubah menjadi $selected.')),
+        SnackBar(
+          content: Text(
+            'Status laporan diubah menjadi ${statusLabel(selected)}.',
+          ),
+        ),
       );
     }
   }

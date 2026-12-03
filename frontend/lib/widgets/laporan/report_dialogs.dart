@@ -706,6 +706,56 @@ Future<void> showReportForm(
   String? inlineStatusMessage;
   bool inlineStatusIsError = false;
 
+  final trackedControllers = <TextEditingController>[
+    judulCtrl,
+    lokasiCtrl,
+    latCtrl,
+    lngCtrl,
+    ...fieldControllers.values,
+    isiCtrl,
+    activityNameCtrl,
+    monitoringPeriodCtrl,
+    officerNameCtrl,
+    categoryNameCtrl,
+    targetNameCtrl,
+    targetNotesCtrl,
+    actualNotesCtrl,
+    targetValueCtrl,
+    targetPeriodCtrl,
+    actualValueCtrl,
+    fieldFactsCtrl,
+    obstaclesCtrl,
+    failureCausesCtrl,
+    recommendationsCtrl,
+    followUpPlanCtrl,
+    customUnitCtrl,
+    actualUnitCtrl,
+  ];
+  final initialControllerTexts = {
+    for (final controller in trackedControllers) controller: controller.text,
+  };
+  final initialSelectedDate = selectedDate;
+  final initialNextTargetDate = nextTargetDate;
+  final initialTargetUnit = selectedTargetUnit;
+  final initialCustomUnit = customUnitCtrl.text;
+  final initialPhotoUrl = existingPhotoUrl;
+  bool allowFormPop = false;
+  final formChangeListeners = <TextEditingController, VoidCallback>{};
+
+  bool hasUnsavedFormChanges() {
+    return trackedControllers.any(
+          (controller) =>
+              controller.text != initialControllerTexts[controller],
+        ) ||
+        selectedDate != initialSelectedDate ||
+        nextTargetDate != initialNextTargetDate ||
+        selectedTargetUnit != initialTargetUnit ||
+        customUnitCtrl.text != initialCustomUnit ||
+        existingPhotoUrl != initialPhotoUrl ||
+        pickedPhotoBytes != null ||
+        pickedDocBytes != null;
+  }
+
   void scrollFormToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (formScrollCtrl.hasClients) {
@@ -718,13 +768,23 @@ Future<void> showReportForm(
     });
   }
 
-  showModalBottomSheet(
+  await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (ctx) {
       return StatefulBuilder(
         builder: (sheetContext, setModalState) {
+          for (final controller in trackedControllers) {
+            if (!formChangeListeners.containsKey(controller)) {
+              void onControllerChanged() {
+                if (sheetContext.mounted) setModalState(() {});
+              }
+
+              controller.addListener(onControllerChanged);
+              formChangeListeners[controller] = onControllerChanged;
+            }
+          }
           final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
           final sheetBg = isDark
               ? const Color(0xFF141C17)
@@ -1098,14 +1158,56 @@ Future<void> showReportForm(
           final formattedDateApi =
               '${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}';
 
-          return Center(
-            heightFactor: 1.0,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 700,
-                maxHeight: MediaQuery.of(sheetContext).size.height * 0.92,
-              ),
-              child: Container(
+          return PopScope<void>(
+            canPop: isPreviewOnly ||
+                isSubmittingForm ||
+                allowFormPop ||
+                !hasUnsavedFormChanges(),
+            onPopInvokedWithResult: (didPop, _) async {
+              if (didPop ||
+                  isPreviewOnly ||
+                  isSubmittingForm ||
+                  !hasUnsavedFormChanges()) {
+                return;
+              }
+
+              final shouldClose = await showDialog<bool>(
+                context: sheetContext,
+                builder: (dialogContext) => AlertDialog(
+                  title: const Text('Keluar dari Form Laporan?'),
+                  content: const Text(
+                    'Data yang sudah Anda ketik belum disimpan. '
+                    'Apakah Anda yakin ingin menutup form ini?',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      child: const Text('Lanjut Mengisi'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      child: const Text('Tutup Form'),
+                    ),
+                  ],
+                ),
+              );
+              if (shouldClose != true || !sheetContext.mounted) return;
+
+              setModalState(() => allowFormPop = true);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (sheetContext.mounted) {
+                  Navigator.of(sheetContext).pop();
+                }
+              });
+            },
+            child: Center(
+              heightFactor: 1.0,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 700,
+                  maxHeight: MediaQuery.of(sheetContext).size.height * 0.92,
+                ),
+                child: Container(
                 decoration: BoxDecoration(
                   color: sheetBg,
                   borderRadius: const BorderRadius.vertical(
@@ -3041,6 +3143,9 @@ Future<void> showReportForm(
                                                       inlineStatusMessage = msg;
                                                       inlineStatusIsError =
                                                           isErr;
+                                                      if (!isErr) {
+                                                        allowFormPop = true;
+                                                      }
                                                       uploadProgress = null;
                                                       uploadProgressLabel =
                                                           null;
@@ -3247,6 +3352,9 @@ Future<void> showReportForm(
                                                     inlineStatusMessage = msg;
                                                     inlineStatusIsError = isErr;
                                                     isSubmittingForm = false;
+                                                    if (!isErr) {
+                                                      allowFormPop = true;
+                                                    }
                                                     uploadProgress = null;
                                                     uploadProgressLabel = null;
                                                   });
@@ -3296,11 +3404,15 @@ Future<void> showReportForm(
                 ),
               ),
             ),
+          ),
           );
         },
       );
     },
   );
+  for (final entry in formChangeListeners.entries) {
+    entry.key.removeListener(entry.value);
+  }
 }
 
 // ---------------------------------------------------------------------------

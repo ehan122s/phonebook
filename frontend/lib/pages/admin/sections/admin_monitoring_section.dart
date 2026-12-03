@@ -53,6 +53,15 @@ class AdminMonitoringSection extends StatelessWidget {
     return '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
   }
 
+  String _statusLabel(String status) => switch (status) {
+    'draft' => 'Draft',
+    'terkirim' => 'Terkirim',
+    'diperiksa' => 'Sedang Diperiksa',
+    'disetujui' => 'Disetujui',
+    'ditolak' => 'Ditolak',
+    _ => status,
+  };
+
   Widget _statCard(
     AdminTheme t,
     String title,
@@ -149,7 +158,9 @@ class AdminMonitoringSection extends StatelessWidget {
                       (status) => DropdownMenuItem(
                         value: status,
                         child: Text(
-                          status == 'Semua' ? 'Semua Status' : status,
+                          status == 'Semua'
+                              ? 'Semua Status'
+                              : _statusLabel(status),
                         ),
                       ),
                     )
@@ -268,7 +279,9 @@ class AdminMonitoringSection extends StatelessWidget {
                   ),
                   trailing: TextButton(
                     onPressed: () => onUpdateReportStatus(report),
-                    child: Text(report['status']?.toString() ?? 'draft'),
+                    child: Text(
+                      _statusLabel(report['status']?.toString() ?? 'draft'),
+                    ),
                   ),
                 ),
               );

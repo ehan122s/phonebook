@@ -1,4 +1,5 @@
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -35,24 +36,14 @@ class _BottomNavState extends State<BottomNav>
       Icons.calendar_month_rounded,
       'Jadwal',
     ),
-    _BottomNavItem(
-      0,
-      Icons.home_outlined,
-      Icons.home_rounded,
-      'Beranda',
-    ),
+    _BottomNavItem(0, Icons.home_outlined, Icons.home_rounded, 'Beranda'),
     _BottomNavItem(
       3,
       Icons.menu_book_outlined,
       Icons.menu_book_rounded,
       'Materi',
     ),
-    _BottomNavItem(
-      4,
-      Icons.groups_outlined,
-      Icons.groups_rounded,
-      'KTH',
-    ),
+    _BottomNavItem(4, Icons.groups_outlined, Icons.groups_rounded, 'KTH'),
   ];
 
   late final AnimationController _liquidCtrl;
@@ -102,11 +93,7 @@ class _BottomNavState extends State<BottomNav>
     widget.onChanged(index);
   }
 
-  Widget _buildNavItem(
-    BuildContext context,
-    _BottomNavItem item,
-    bool isDark,
-  ) {
+  Widget _buildNavItem(BuildContext context, _BottomNavItem item, bool isDark) {
     final bool active = widget.selectedIndex == item.index;
     final bool hovered = _hoveredIndex == item.index;
     final bool pressed = _pressedIndex == item.index;
@@ -115,8 +102,8 @@ class _BottomNavState extends State<BottomNav>
         ? const Color(0xFFA5D6A7)
         : const Color(0xFF1B4D20);
     final Color inactiveColor = isDark
-        ? Colors.white.withValues(alpha: hovered ? 0.92 : 0.64)
-        : const Color(0xFF4A554B).withValues(alpha: hovered ? 0.95 : 0.72);
+        ? Colors.white.withValues(alpha: hovered ? 0.96 : 0.82)
+        : const Color(0xFF354238).withValues(alpha: hovered ? 1.0 : 0.92);
 
     final Color itemColor = active ? activeColor : inactiveColor;
     final double targetScale = pressed
@@ -156,8 +143,8 @@ class _BottomNavState extends State<BottomNav>
                 borderRadius: BorderRadius.circular(26),
                 color: hovered && !active
                     ? (isDark
-                        ? Colors.white.withValues(alpha: 0.06)
-                        : const Color(0xFF285C2E).withValues(alpha: 0.05))
+                          ? Colors.white.withValues(alpha: 0.06)
+                          : const Color(0xFF285C2E).withValues(alpha: 0.05))
                     : Colors.transparent,
               ),
               child: AnimatedScale(
@@ -206,7 +193,7 @@ class _BottomNavState extends State<BottomNav>
                       curve: _liquidCurve,
                       style: TextStyle(
                         fontFamily: 'Arial',
-                        fontSize: active ? 10.5 : 10.0,
+                        fontSize: active ? 12.0 : 11.5,
                         color: itemColor,
                         fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                         letterSpacing: active ? 0.2 : 0.0,
@@ -259,9 +246,8 @@ class _BottomNavState extends State<BottomNav>
                           offset: const Offset(0, 10),
                         ),
                         BoxShadow(
-                          color: const Color(0xFF285C2E).withValues(
-                            alpha: isDark ? 0.14 : 0.06,
-                          ),
+                          color: const Color(0xFF285C2E)
+                              .withValues(alpha: isDark ? 0.14 : 0.06),
                           blurRadius: 16,
                           offset: const Offset(0, 4),
                         ),
@@ -285,9 +271,9 @@ class _BottomNavState extends State<BottomNav>
                                           .withValues(alpha: 0.68),
                                     ]
                                   : [
-                                      Colors.white.withValues(alpha: 0.82),
+                                      Colors.white.withValues(alpha: 0.9),
                                       const Color(0xFFEAF3EB)
-                                          .withValues(alpha: 0.72),
+                                          .withValues(alpha: 0.84),
                                     ],
                             ),
                             border: Border.all(
@@ -326,8 +312,9 @@ class _BottomNavState extends State<BottomNav>
                                 animation: _liquidCtrl,
                                 builder: (context, _) {
                                   final double rawT = _liquidCtrl.value;
-                                  final double curvedT =
-                                      _liquidCurve.transform(rawT);
+                                  final double curvedT = _liquidCurve.transform(
+                                    rawT,
+                                  );
 
                                   // Kurva kecepatan terpisah untuk tepi depan (leading) & tepi belakang (trailing)
                                   // Menciptakan efek tetesan cairan yang memanjang lalu menyatu
@@ -344,32 +331,42 @@ class _BottomNavState extends State<BottomNav>
                                     1.0,
                                   ).transform(rawT);
 
-                                  final bool movingRight =
-                                      _toSlot >= _fromSlot;
+                                  final bool movingRight = _toSlot >= _fromSlot;
                                   final double leftSlot = movingRight
                                       ? (lerpDouble(
-                                              _fromSlot, _toSlot, slowT) ??
-                                          _toSlot)
+                                              _fromSlot,
+                                              _toSlot,
+                                              slowT,
+                                            ) ??
+                                            _toSlot)
                                       : (lerpDouble(
-                                              _fromSlot, _toSlot, fastT) ??
-                                          _toSlot);
+                                              _fromSlot,
+                                              _toSlot,
+                                              fastT,
+                                            ) ??
+                                            _toSlot);
                                   final double rightSlot = movingRight
                                       ? (lerpDouble(
-                                              _fromSlot, _toSlot, fastT) ??
-                                          _toSlot)
+                                              _fromSlot,
+                                              _toSlot,
+                                              fastT,
+                                            ) ??
+                                            _toSlot)
                                       : (lerpDouble(
-                                              _fromSlot, _toSlot, slowT) ??
-                                          _toSlot);
+                                              _fromSlot,
+                                              _toSlot,
+                                              slowT,
+                                            ) ??
+                                            _toSlot);
 
                                   const double horizontalPad = 5.0;
                                   final double pillLeft =
                                       (leftSlot * slotWidth) + horizontalPad;
                                   final double pillRight =
                                       ((rightSlot + 1.0) * slotWidth) -
-                                          horizontalPad;
-                                  final double pillWidth = (pillRight -
-                                          pillLeft)
-                                      .clamp(
+                                      horizontalPad;
+                                  final double pillWidth =
+                                      (pillRight - pillLeft).clamp(
                                         slotWidth - (horizontalPad * 2),
                                         totalWidth,
                                       );
@@ -377,19 +374,23 @@ class _BottomNavState extends State<BottomNav>
                                   // Squash vertikal lembut saat kapsul sedang meregang (viscosity effect)
                                   final double stretchRatio =
                                       ((rightSlot - leftSlot).abs()).clamp(
-                                    0.0,
-                                    2.5,
-                                  );
+                                        0.0,
+                                        2.5,
+                                      );
                                   final double pillHeight =
-                                      (54.0 - (stretchRatio * 3.2))
-                                          .clamp(46.0, 54.0);
+                                      (54.0 - (stretchRatio * 3.2)).clamp(
+                                        46.0,
+                                        54.0,
+                                      );
                                   final double topOffset =
                                       (68.0 - pillHeight) / 2.0;
 
                                   // Kilau dinamis saat bergerak
                                   final double motionGlow =
-                                      (1.0 - (2.0 * curvedT - 1.0).abs())
-                                          .clamp(0.0, 1.0);
+                                      (1.0 - (2.0 * curvedT - 1.0).abs()).clamp(
+                                        0.0,
+                                        1.0,
+                                      );
 
                                   return Positioned(
                                     left: pillLeft,
@@ -399,21 +400,26 @@ class _BottomNavState extends State<BottomNav>
                                     child: IgnorePointer(
                                       child: DecoratedBox(
                                         decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(28),
+                                          borderRadius: BorderRadius.circular(
+                                            28,
+                                          ),
                                           gradient: LinearGradient(
                                             begin: Alignment.topLeft,
                                             end: Alignment.bottomRight,
                                             colors: isDark
                                                 ? [
-                                                    const Color(0xFF3B6E43)
-                                                        .withValues(
-                                                      alpha: 0.62 +
+                                                    const Color(
+                                                      0xFF3B6E43,
+                                                    ).withValues(
+                                                      alpha:
+                                                          0.62 +
                                                           (motionGlow * 0.12),
                                                     ),
-                                                    const Color(0xFF25492B)
-                                                        .withValues(
-                                                      alpha: 0.45 +
+                                                    const Color(
+                                                      0xFF25492B,
+                                                    ).withValues(
+                                                      alpha:
+                                                          0.45 +
                                                           (motionGlow * 0.10),
                                                     ),
                                                   ]
@@ -421,37 +427,38 @@ class _BottomNavState extends State<BottomNav>
                                                     Colors.white.withValues(
                                                       alpha: 0.94,
                                                     ),
-                                                    const Color(0xFFDDF0DF)
-                                                        .withValues(
-                                                      alpha: 0.86,
-                                                    ),
+                                                    const Color(
+                                                      0xFFDDF0DF,
+                                                    ).withValues(alpha: 0.86),
                                                   ],
                                           ),
                                           border: Border.all(
                                             width: 1.1,
                                             color: isDark
                                                 ? const Color(0xFFA5D6A7)
-                                                    .withValues(
-                                                    alpha: 0.36 +
-                                                        (motionGlow * 0.18),
-                                                  )
-                                                : Colors.white
-                                                    .withValues(alpha: 0.95),
+                                                      .withValues(
+                                                        alpha:
+                                                            0.36 +
+                                                            (motionGlow * 0.18),
+                                                      )
+                                                : Colors.white.withValues(
+                                                    alpha: 0.95,
+                                                  ),
                                           ),
                                           boxShadow: [
                                             BoxShadow(
                                               color: const Color(0xFF285C2E)
                                                   .withValues(
-                                                alpha: isDark ? 0.32 : 0.15,
-                                              ),
-                                              blurRadius:
-                                                  16 + (motionGlow * 6),
+                                                    alpha: isDark ? 0.32 : 0.15,
+                                                  ),
+                                              blurRadius: 16 + (motionGlow * 6),
                                               offset: const Offset(0, 4),
                                             ),
                                             if (!isDark)
                                               BoxShadow(
-                                                color: Colors.white
-                                                    .withValues(alpha: 0.8),
+                                                color: Colors.white.withValues(
+                                                  alpha: 0.8,
+                                                ),
                                                 blurRadius: 6,
                                                 spreadRadius: -1,
                                                 offset: const Offset(0, -1),
@@ -500,10 +507,5 @@ class _BottomNavItem {
   final IconData activeIcon;
   final String label;
 
-  const _BottomNavItem(
-    this.index,
-    this.icon,
-    this.activeIcon,
-    this.label,
-  );
+  const _BottomNavItem(this.index, this.icon, this.activeIcon, this.label);
 }

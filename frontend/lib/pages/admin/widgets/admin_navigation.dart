@@ -122,7 +122,7 @@ class AdminSidebar extends StatelessWidget {
             child: Text(
               'MENU NAVIGASI',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.8,
                 color: t.textSecondary,
@@ -201,7 +201,7 @@ class AdminSidebar extends StatelessWidget {
                                 child: Text(
                                   item.badge!,
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w700,
                                     color: isSelected
                                         ? Colors.white
@@ -280,7 +280,9 @@ class AdminMobileBottomNav extends StatelessWidget {
     final inactiveCenterBg = t.isDark
         ? const Color(0xFF26352B)
         : const Color(0xFFDCE8D8);
-    final inactiveColor = t.isDark ? Colors.white60 : Colors.grey.shade600;
+    final inactiveColor = t.isDark
+        ? Colors.white60
+        : const Color(0xFF4A554B);
 
     Widget navItem(int menuIndex, IconData icon, String label) {
       final active = selectedMenu == menuIndex;
@@ -303,7 +305,7 @@ class AdminMobileBottomNav extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 11.5,
                     color: active ? activeGreen : inactiveColor,
                     fontWeight: active ? FontWeight.bold : FontWeight.normal,
                   ),
@@ -411,7 +413,7 @@ class AdminTopProfileHeader extends StatelessWidget {
             if (!isWideScreen) ...[
               Builder(
                 builder: (ctx) => IconButton(
-                  tooltip: 'Buka Menu Navigasi',
+                  tooltip: 'Buka menu Admin, termasuk Materi dan Data KTH',
                   onPressed: () => Scaffold.of(ctx).openDrawer(),
                   icon: Icon(Icons.menu_rounded, color: t.textPrimary),
                 ),

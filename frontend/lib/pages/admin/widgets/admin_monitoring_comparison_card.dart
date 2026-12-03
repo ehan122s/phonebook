@@ -83,7 +83,7 @@ class _AdminMonitoringComparisonCardState
         start: initialStart.isAfter(initialEnd) ? initialEnd : initialStart,
         end: initialStart.isAfter(initialEnd) ? initialStart : initialEnd,
       ),
-      helpText: 'Pilih Periode B',
+      helpText: 'Pilih Tanggal Pembanding',
     );
     if (selected != null) widget.onRangeChanged(selected);
   }
@@ -241,7 +241,7 @@ class _AdminMonitoringComparisonCardState
               theme,
               'Selisih capaian',
               deltas['avg_achievement_diff'],
-              suffix: ' pp',
+              suffix: ' poin %',
             ),
           ],
         ),
@@ -258,11 +258,11 @@ class _AdminMonitoringComparisonCardState
               children: [
                 SizedBox(
                   width: panelWidth,
-                  child: _periodPanel(theme, 'Periode A', periodA),
+                  child: _periodPanel(theme, 'Periode Ini', periodA),
                 ),
                 SizedBox(
                   width: panelWidth,
-                  child: _periodPanel(theme, 'Periode B', periodB),
+                  child: _periodPanel(theme, 'Periode Sebelumnya', periodB),
                 ),
               ],
             );
@@ -314,7 +314,7 @@ class _AdminMonitoringComparisonCardState
               const SizedBox(height: 10),
               _barRow(
                 theme,
-                'Periode A',
+                'Periode Ini',
                 countA,
                 maxValue,
                 AdminTheme.kPrimary,
@@ -322,7 +322,7 @@ class _AdminMonitoringComparisonCardState
               const SizedBox(height: 8),
               _barRow(
                 theme,
-                'Periode B',
+                'Periode Sebelumnya',
                 countB,
                 maxValue,
                 const Color(0xFFB26A00),
@@ -409,8 +409,13 @@ class _AdminMonitoringComparisonCardState
               spacing: 12,
               runSpacing: 12,
               children: [
-                _indicatorPanel(theme, 'Periode A', periodA, panelWidth),
-                _indicatorPanel(theme, 'Periode B', periodB, panelWidth),
+                _indicatorPanel(theme, 'Periode Ini', periodA, panelWidth),
+                _indicatorPanel(
+                  theme,
+                  'Periode Sebelumnya',
+                  periodB,
+                  panelWidth,
+                ),
               ],
             ),
             const SizedBox(height: 14),
@@ -452,12 +457,18 @@ class _AdminMonitoringComparisonCardState
                       const SizedBox(height: 8),
                       Text(
                         'A: ${_number(row['total_target_a']).toStringAsFixed(1)} target / ${_number(row['total_actual_a']).toStringAsFixed(1)} aktual • ${row['avg_achievement_a'] == null ? '-' : '${_number(row['avg_achievement_a']).toStringAsFixed(1)}%'}',
-                        style: TextStyle(color: theme.textSecondary, fontSize: 13),
+                        style: TextStyle(
+                          color: theme.textSecondary,
+                          fontSize: 13,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         'B: ${_number(row['total_target_b']).toStringAsFixed(1)} target / ${_number(row['total_actual_b']).toStringAsFixed(1)} aktual • ${row['avg_achievement_b'] == null ? '-' : '${_number(row['avg_achievement_b']).toStringAsFixed(1)}%'}',
-                        style: TextStyle(color: theme.textSecondary, fontSize: 13),
+                        style: TextStyle(
+                          color: theme.textSecondary,
+                          fontSize: 13,
+                        ),
                       ),
                     ],
                   ),
@@ -593,7 +604,7 @@ class _AdminMonitoringComparisonCardState
                 label: Text(
                   isCustom && selectedFrom != null && selectedTo != null
                       ? 'Kustom: ${_formatDate(selectedFrom)} - ${_formatDate(selectedTo)}'
-                      : 'Kustom Periode B',
+                      : 'Pilih Tanggal Pembanding',
                 ),
                 selected: isCustom,
                 onSelected: (_) => _selectCustomRange(),
