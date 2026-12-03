@@ -49,9 +49,9 @@ class _BottomNavState extends State<BottomNav>
     ),
     _BottomNavItem(
       4,
-      Icons.person_outline_rounded,
-      Icons.person_rounded,
-      'Profil',
+      Icons.groups_outlined,
+      Icons.groups_rounded,
+      'KTH',
     ),
   ];
 

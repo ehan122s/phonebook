@@ -18,6 +18,7 @@ import '../../widgets/laporan/report_card.dart';
 import '../../widgets/laporan/report_dialogs.dart';
 import '../../widgets/laporan/report_templates.dart';
 import '../../widgets/laporan/user_monitoring_comparison_card.dart';
+import '../profil/profil.dart';
 
 /// Main page for managing field reports (User) and report templates + monitoring (Admin).
 class LaporanPage extends StatefulWidget {
@@ -1071,6 +1072,14 @@ class _LaporanPageState extends State<LaporanPage> {
             tooltip: 'Segarkan Laporan',
             icon: Icon(Icons.refresh_rounded, color: primaryGreen),
           ),
+          if (!_isAdmin)
+            IconButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ProfilPage()),
+              ),
+              tooltip: 'Profil',
+              icon: Icon(Icons.person_outline_rounded, color: primaryGreen),
+            ),
         ],
       ),
       body: SafeArea(

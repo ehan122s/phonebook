@@ -14,6 +14,7 @@ import 'package:open_filex/open_filex.dart';
 import '../../constants/api_constants.dart';
 import '../../services/material_download_service.dart';
 import '../../services/notification_service.dart';
+import '../profil/profil.dart';
 
 class MateriPage extends StatefulWidget {
   final String? initialMaterialId;
@@ -3172,6 +3173,19 @@ class _MateriPageState extends State<MateriPage> {
               }
             },
           ),
+          if (hasBottomNav)
+            IconButton(
+              icon: Icon(
+                Icons.person_outline_rounded,
+                color: isDark
+                    ? const Color(0xFF81C784)
+                    : const Color(0xFF2E7D32),
+              ),
+              tooltip: 'Profil',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ProfilPage()),
+              ),
+            ),
         ],
       ),
       body: SafeArea(

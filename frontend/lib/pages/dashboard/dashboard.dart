@@ -16,9 +16,9 @@ import '../../services/notification_service.dart';
 import '../../services/offline_database.dart';
 import '../../widgets/location_dashboard_widget.dart';
 import '../jadwal/jadwal.dart';
-import '../kth/kth_page.dart';
 import '../laporan/laporan.dart';
 import '../notifikasi/notifikasi_page.dart';
+import '../profil/profil.dart';
 import 'kategori.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -310,6 +310,12 @@ class _DashboardPageState extends State<DashboardPage> {
         .then((_) => _loadDashboardData());
   }
 
+  void _openProfilePage(BuildContext context) {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const ProfilPage()))
+        .then((_) => _loadDashboardData());
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -435,11 +441,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                   accentColor: DashboardPage.kSecondary
                                       .withValues(alpha: 0.15),
                                   isPrimaryVariant: true,
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => const KthPage(),
-                                    ),
-                                  ),
+                                  onTap: () => widget.onNavigate?.call(4),
                                 ),
                               ),
                             ],
@@ -613,86 +615,125 @@ class _DashboardPageState extends State<DashboardPage> {
                       ),
                       const SizedBox(width: 12),
                       // Ikon Lonceng Notifikasi dengan Badge Jumlah Belum Dibaca
-                      ListenableBuilder(
-                        listenable: NotificationService.instance,
-                        builder: (context, _) {
-                          final unreadCount =
-                              NotificationService.instance.unreadCount;
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ListenableBuilder(
+                            listenable: NotificationService.instance,
+                            builder: (context, _) {
+                              final unreadCount =
+                                  NotificationService.instance.unreadCount;
 
-                          return Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () => _openNotificationPage(context),
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  Container(
-                                    width: 46,
-                                    height: 46,
-                                    decoration: BoxDecoration(
-                                      color: DashboardPage.kWhite.withValues(
-                                        alpha: 0.92,
-                                      ),
-                                      shape: BoxShape.circle,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withValues(
-                                            alpha: 0.1,
-                                          ),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 3),
-                                        ),
-                                      ],
-                                    ),
-                                    child: const Icon(
-                                      Icons.notifications_rounded,
-                                      color: DashboardPage.kPrimary,
-                                      size: 24,
-                                    ),
-                                  ),
-                                  if (unreadCount > 0)
-                                    Positioned(
-                                      right: -2,
-                                      top: -2,
-                                      child: Container(
-                                        constraints: const BoxConstraints(
-                                          minWidth: 20,
-                                          minHeight: 20,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 5,
-                                          vertical: 2,
-                                        ),
+                              return Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: () => _openNotificationPage(context),
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Container(
+                                        width: 46,
+                                        height: 46,
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFE53935),
-                                          borderRadius: BorderRadius.circular(
-                                            12,
+                                          color: DashboardPage.kWhite.withValues(
+                                            alpha: 0.92,
                                           ),
-                                          border: Border.all(
-                                            color: DashboardPage.kWhite,
-                                            width: 1.8,
-                                          ),
+                                          shape: BoxShape.circle,
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black.withValues(
+                                                alpha: 0.1,
+                                              ),
+                                              blurRadius: 8,
+                                              offset: const Offset(0, 3),
+                                            ),
+                                          ],
                                         ),
-                                        child: Center(
-                                          child: Text(
-                                            unreadCount > 99
-                                                ? '99+'
-                                                : '$unreadCount',
-                                            style: const TextStyle(
-                                              color: DashboardPage.kWhite,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
+                                        child: const Icon(
+                                          Icons.notifications_rounded,
+                                          color: DashboardPage.kPrimary,
+                                          size: 24,
+                                        ),
+                                      ),
+                                      if (unreadCount > 0)
+                                        Positioned(
+                                          right: -2,
+                                          top: -2,
+                                          child: Container(
+                                            constraints: const BoxConstraints(
+                                              minWidth: 20,
+                                              minHeight: 20,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 5,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE53935),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              border: Border.all(
+                                                color: DashboardPage.kWhite,
+                                                width: 1.8,
+                                              ),
+                                            ),
+                                            child: Center(
+                                              child: Text(
+                                                unreadCount > 99
+                                                    ? '99+'
+                                                    : '$unreadCount',
+                                                style: const TextStyle(
+                                                  color: DashboardPage.kWhite,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          Tooltip(
+                            message: 'Profil',
+                            child: Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                customBorder: const CircleBorder(),
+                                onTap: () => _openProfilePage(context),
+                                child: Container(
+                                  width: 46,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    color: DashboardPage.kWhite.withValues(
+                                      alpha: 0.92,
                                     ),
-                                ],
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.1,
+                                        ),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.person_rounded,
+                                    color: DashboardPage.kPrimary,
+                                    size: 24,
+                                  ),
+                                ),
                               ),
                             ),
-                          );
-                        },
+                          ),
+                        ],
                       ),
                     ],
                   ),

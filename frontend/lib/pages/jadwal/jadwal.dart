@@ -11,6 +11,7 @@ import '../../services/notification_service.dart';
 import '../../services/whatsapp_reminder_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../notifikasi/notifikasi_page.dart';
+import '../profil/profil.dart';
 import 'history_reminder_page.dart';
 
 class JadwalPage extends StatefulWidget {
@@ -146,6 +147,14 @@ class _JadwalPageState extends State<JadwalPage> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => const NotificationPage(),
+      ),
+    );
+  }
+
+  void _openProfilePage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const ProfilPage(),
       ),
     );
   }
@@ -1772,6 +1781,14 @@ class _JadwalPageState extends State<JadwalPage> {
                           ),
                         );
                       },
+                    ),
+                    IconButton(
+                      onPressed: _openProfilePage,
+                      icon: Icon(
+                        Icons.person_outline_rounded,
+                        color: isDark ? const Color(0xFF81C784) : green,
+                      ),
+                      tooltip: 'Profil',
                     ),
                     IconButton(
                       onPressed: _loadData,

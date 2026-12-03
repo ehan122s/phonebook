@@ -4,13 +4,19 @@ import 'package:flutter/material.dart';
 
 import '../../services/connectivity_service.dart';
 import '../../services/kth_service.dart';
+import '../profil/profil.dart';
 import 'kth_detail_page.dart';
 import 'kth_form_page.dart';
 
 class KthPage extends StatefulWidget {
   final bool isEmbedded;
+  final bool hasBottomNav;
 
-  const KthPage({super.key, this.isEmbedded = false});
+  const KthPage({
+    super.key,
+    this.isEmbedded = false,
+    this.hasBottomNav = false,
+  });
 
   @override
   State<KthPage> createState() => _KthPageState();
@@ -136,11 +142,12 @@ class _KthPageState extends State<KthPage> {
     final primaryText = isDark ? Colors.white : const Color(0xFF24352A);
     final secondaryText = isDark ? Colors.white70 : const Color(0xFF66766A);
     final horizontalPadding = MediaQuery.sizeOf(context).width >= 800 ? 32.0 : 18.0;
+    final hasBottomNav = widget.isEmbedded && widget.hasBottomNav;
 
     return ColoredBox(
       color: background,
       child: SafeArea(
-        top: false,
+        top: hasBottomNav,
         bottom: !widget.isEmbedded,
         child: Align(
           alignment: Alignment.topCenter,
@@ -149,7 +156,12 @@ class _KthPageState extends State<KthPage> {
             child: RefreshIndicator(
               onRefresh: () => _loadData(),
               child: ListView(
-                padding: EdgeInsets.fromLTRB(horizontalPadding, 20, horizontalPadding, 90),
+                padding: EdgeInsets.fromLTRB(
+                  horizontalPadding,
+                  20,
+                  horizontalPadding,
+                  hasBottomNav ? 120 : 90,
+                ),
                 children: [
                   Container(
                     padding: const EdgeInsets.all(20),
@@ -198,6 +210,24 @@ class _KthPageState extends State<KthPage> {
                             ],
                           ),
                         ),
+                        if (hasBottomNav) ...[
+                          const SizedBox(width: 10),
+                          IconButton(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ProfilPage(),
+                              ),
+                            ),
+                            tooltip: 'Profil',
+                            style: IconButton.styleFrom(
+                              backgroundColor:
+                                  Colors.white.withValues(alpha: 0.18),
+                              foregroundColor: Colors.white,
+                              shape: const CircleBorder(),
+                            ),
+                            icon: const Icon(Icons.person_rounded),
+                          ),
+                        ],
                       ],
                     ),
                   ),

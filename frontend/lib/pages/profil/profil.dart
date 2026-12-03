@@ -2931,10 +2931,11 @@ class _ProfilPageState extends State<ProfilPage> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool canPop = Navigator.of(context).canPop();
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 115),
+        padding: EdgeInsets.only(bottom: canPop ? 40 : 115),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -2945,7 +2946,12 @@ class _ProfilPageState extends State<ProfilPage> {
               clipper: _ProfileHeaderClipper(),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(22, 48, 22, 54),
+                padding: EdgeInsets.fromLTRB(
+                  22,
+                  MediaQuery.paddingOf(context).top + 16,
+                  22,
+                  54,
+                ),
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
@@ -2962,6 +2968,20 @@ class _ProfilPageState extends State<ProfilPage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
+                        if (canPop)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: IconButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              tooltip: 'Kembali',
+                              style: IconButton.styleFrom(
+                                backgroundColor:
+                                    Colors.white.withValues(alpha: 0.18),
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(Icons.arrow_back_rounded),
+                            ),
+                          ),
                         const Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,

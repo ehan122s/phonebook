@@ -6,7 +6,7 @@ import '../dashboard/dashboard.dart';
 import '../laporan/laporan.dart';
 import '../jadwal/jadwal.dart';
 import '../materi/materi.dart';
-import '../profil/profil.dart';
+import '../kth/kth_page.dart';
 
 import '../../services/app_update_service.dart';
 import '../../widgets/bottom_nav.dart';
@@ -125,7 +125,7 @@ class _HomePageState extends State<HomePage>
           onNavigate: changePage,
         ),
       3 => const MateriPage(hasBottomNav: true),
-      4 => const ProfilPage(),
+      4 => const KthPage(isEmbedded: true, hasBottomNav: true),
       _ => throw RangeError.index(index, _pages, 'index'),
     };
     _pages[index] = page;
