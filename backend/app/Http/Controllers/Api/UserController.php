@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Category;
+use App\Models\Kth;
+use App\Models\Material;
 use App\Models\Report;
+use App\Models\Schedule;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Http\Request;
@@ -274,6 +277,37 @@ class UserController extends Controller
 
         $totalUsers = User::count();
         $activeUsers = User::where('status', 'Aktif')->count();
+        $totalMaterials = 0;
+        try {
+            $materialModel = new Material();
+            $materialConnection = $materialModel->getConnectionName() ?: config('database.default');
+            if (Schema::connection($materialConnection)->hasTable($materialModel->getTable())) {
+                $totalMaterials = Material::count();
+            }
+        } catch (\Throwable $e) {
+            $totalMaterials = 0;
+        }
+
+        $totalSchedules = 0;
+        try {
+            $scheduleModel = new Schedule();
+            $scheduleConnection = $scheduleModel->getConnectionName() ?: config('database.default');
+            if (Schema::connection($scheduleConnection)->hasTable($scheduleModel->getTable())) {
+                $totalSchedules = Schedule::count();
+            }
+        } catch (\Throwable $e) {
+            $totalSchedules = 0;
+        }
+
+        $totalKths = 0;
+        try {
+            if (Schema::connection('db_laporan')->hasTable('kths')) {
+                $totalKths = Kth::on('db_laporan')->count();
+            }
+        } catch (\Throwable $e) {
+            $totalKths = 0;
+        }
+
         $reportBaseQuery = Report::query();
         if ($request->filled('date_from')) {
             $reportBaseQuery->whereDate('activity_date', '>=', $request->query('date_from'));
@@ -630,6 +664,9 @@ class UserController extends Controller
                     'total_reports' => $totalReports,
                     'pending_reports' => $pendingReports,
                     'processed_reports' => $processedReports,
+                    'total_materials' => $totalMaterials,
+                    'total_schedules' => $totalSchedules,
+                    'total_kths' => $totalKths,
                 ],
                 'stats_by_period' => $statsByPeriod,
                 'recent_reports' => $recentReports,

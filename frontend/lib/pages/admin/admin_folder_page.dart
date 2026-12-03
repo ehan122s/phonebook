@@ -1,20 +1,13 @@
-// ============================================================================
-// [KHUSUS ADMIN - HALAMAN FOLDER SELURUH USER]
-// Simpan file ini di: lib/pages/admin/admin_folder_page.dart
-// Hanya untuk Admin: Melihat SELURUH FOLDER USER, laporan, & arsip kegiatan
-//
-// Pembaruan Desain ("Soft Green Forest - Modern & Responsif"):
-// - Selaras dengan KategoriPage & DashboardPage (palet #245C3A / #4F8A5B /
-//   #E8F2E8 / #F2F7F0 tanpa warna mencolok yang bertabrakan, plus dukungan Dark Mode).
-// - Padding dan tab switcher adaptif untuk layar mobile maupun desktop.
-// ============================================================================
-
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../constants/api_constants.dart';
+import '../../services/laporan_service.dart';
 import '../../widgets/laporan/report_dialogs.dart';
+import 'services/admin_service.dart';
 
 class AdminFolderPage extends StatefulWidget {
   const AdminFolderPage({super.key});
@@ -38,6 +31,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
   static const String _usersStorageKey = 'phonebook_admin_users_v1';
   static const String _jadwalStorageKey = 'phonebook_jadwal_items_v1';
   static const String _laporanDraftKey = 'phonebook_laporan_drafts_v1';
+  static const String _materialsStorageKey = 'phonebook_shared_materials_v2';
 
   String _searchQuery = '';
   String _selectedTypeFilter = 'Semua';
@@ -50,6 +44,8 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
 
   final List<Map<String, String>> _usersList = [];
   final List<Map<String, dynamic>> _allItems = [];
+  bool _isLoading = false;
+  String? _loadErrorMessage;
   final List<String> _categories = [
     'Penyuluhan',
     'Monitoring & Patroli',
@@ -93,6 +89,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
   }
 
   Future<void> _loadAllUsersAndArchives() async {
+    if (mounted) setState(() => _isLoading = true);
     final prefs = await SharedPreferences.getInstance();
 
     final defaultUsers = <Map<String, String>>[];
@@ -184,6 +181,20 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
       } catch (_) {}
     }
 
+    final rawMaterials = prefs.getString(_materialsStorageKey);
+    if (rawMaterials != null && rawMaterials.isNotEmpty) {
+      try {
+        final List<dynamic> materials = jsonDecode(rawMaterials);
+        for (final rawMaterial in materials) {
+          if (rawMaterial is! Map) continue;
+          final item = _mapMaterialToArchive(
+            Map<String, dynamic>.from(rawMaterial),
+          );
+          if (!_hasArchiveItem(items, item)) items.add(item);
+        }
+      } catch (_) {}
+    }
+
     if (!mounted) return;
     setState(() {
       _usersList
@@ -193,6 +204,237 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
         ..clear()
         ..addAll(items);
     });
+    await _refreshServerData(prefs: prefs);
+  }
+
+  bool _hasArchiveItem(
+    List<Map<String, dynamic>> items,
+    Map<String, dynamic> item,
+  ) {
+    return items.any(
+      (existing) =>
+          existing['tipe'] == item['tipe'] &&
+          existing['serverId'] == item['serverId'],
+    );
+  }
+
+  Map<String, dynamic> _mapReportToArchive(Map<String, dynamic> report) {
+    final serverId = report['id'];
+    return {
+      'id': 'report_$serverId',
+      'serverId': serverId,
+      'judul': report['judul'] ?? report['title'] ?? 'Laporan Kegiatan',
+      'tipe': 'Laporan',
+      'kategori': _normalizeCategory(
+        (report['category_name'] ?? report['jenis'] ?? 'Penyuluhan')
+            .toString(),
+      ),
+      'userName': report['pelapor'] ?? report['user']?['name'] ?? 'Pengguna',
+      'wilayah': report['lokasi'] ?? report['location'] ?? '-',
+      'tanggal': report['tanggal'] ?? report['activity_date'] ?? '-',
+      'waktu': '-',
+      'status': report['status'] ?? 'Draft',
+      'statusApi': report['statusApi'] ?? report['status'],
+      'deskripsi': report['isi'] ?? report['description'] ?? '',
+    };
+  }
+
+  Map<String, dynamic> _mapMaterialToArchive(Map<String, dynamic> material) {
+    final category = material['category'] is Map
+        ? Map<String, dynamic>.from(material['category'])
+        : <String, dynamic>{};
+    final serverId = material['id'];
+    return {
+      'id': 'material_$serverId',
+      'serverId': serverId,
+      'judul': material['title'] ?? 'Materi Penyuluhan',
+      'tipe': 'Materi',
+      'kategori': _normalizeCategory(
+        (material['category_name'] ??
+                category['name'] ??
+                material['category'] ??
+                'Penyuluhan')
+            .toString(),
+      ),
+      'userName': material['uploader_name'] ??
+          material['uploader'] ??
+          material['user']?['name'] ??
+          'Administrator Kehutanan',
+      'wilayah': material['user'] is Map
+          ? (material['user']['wilayah'] ?? '-')
+          : '-',
+      'tanggal': material['uploaded_at'] ??
+          material['created_at']?.toString().split('T').first ??
+          '-',
+      'waktu': '-',
+      'status': 'Tersedia',
+      'deskripsi': material['description'] ?? '',
+      'file_name': material['file_name'] ?? '',
+      'download_url': material['download_url'] ??
+          material['drive_url'] ??
+          material['file_path'] ??
+          '',
+    };
+  }
+
+  Future<void> _refreshServerData({
+    SharedPreferences? prefs,
+    bool showFeedback = false,
+  }) async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _loadErrorMessage = null;
+      });
+    }
+    final preferences = prefs ?? await SharedPreferences.getInstance();
+    final token = (preferences.getString('token') ?? '').trim();
+    if (token.isEmpty ||
+        token.startsWith('offline_') ||
+        token.startsWith('google_session_')) {
+      if (mounted) {
+        setState(() {
+          _loadErrorMessage =
+              'Sesi Admin tidak valid untuk memuat data online. Data cache ditampilkan.';
+          _isLoading = false;
+        });
+        if (showFeedback) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(_loadErrorMessage!)),
+          );
+        }
+      }
+      return;
+    }
+
+    final errors = <String>[];
+    Future<List<Map<String, dynamic>>?> fetchReports() async {
+      try {
+        final reports = await LaporanService.fetchReports(
+          token,
+          forceRefresh: true,
+        );
+        return reports.map(_mapReportToArchive).toList();
+      } catch (error) {
+        errors.add(LaporanService.friendlyErrorMessage(error));
+        return null;
+      }
+    }
+
+    Future<List<Map<String, dynamic>>?> fetchMaterials() async {
+      try {
+        final response = await http
+            .get(
+              Uri.parse(ApiConstants.materialsUrl),
+              headers: {
+                'Accept': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 20));
+        if (response.statusCode != 200) {
+          errors.add(
+            'Gagal memuat materi dari server (HTTP ${response.statusCode}).',
+          );
+          return null;
+        }
+
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map ||
+            decoded['success'] != true ||
+            decoded['data'] is! List) {
+          errors.add('Format data materi dari server tidak valid.');
+          return null;
+        }
+        return (decoded['data'] as List)
+            .whereType<Map>()
+            .map(
+              (material) => _mapMaterialToArchive(
+                Map<String, dynamic>.from(material),
+              ),
+            )
+            .toList();
+      } catch (error) {
+        errors.add('Gagal memuat materi: $error');
+        return null;
+      }
+    }
+
+    Future<List<Map<String, String>>?> fetchUsers() async {
+      final result = await AdminService.fetchUsers();
+      if (!result.success || result.data == null) {
+        errors.add(result.message);
+        return null;
+      }
+      return result.data!
+          .where((user) => !_isDummyUser(user['email'] ?? '', user['id'] ?? ''))
+          .toList();
+    }
+
+    final results = await Future.wait<Object?>([
+      fetchReports(),
+      fetchMaterials(),
+      fetchUsers(),
+    ]);
+    final reports = results[0] as List<Map<String, dynamic>>?;
+    final materials = results[1] as List<Map<String, dynamic>>?;
+    final users = results[2] as List<Map<String, String>>?;
+
+    final cachedItems = List<Map<String, dynamic>>.from(_allItems);
+    final refreshedItems = <Map<String, dynamic>>[];
+    refreshedItems.addAll(
+      reports ??
+          cachedItems.where((item) => item['tipe'] == 'Laporan'),
+    );
+    refreshedItems.addAll(
+      materials ??
+          cachedItems.where((item) => item['tipe'] == 'Materi'),
+    );
+    if (errors.isNotEmpty) {
+      refreshedItems.addAll(
+        cachedItems.where((item) => item['tipe'] == 'Arsip Jadwal'),
+      );
+      refreshedItems.addAll(
+        cachedItems.where(
+          (item) =>
+              item['tipe'] != 'Laporan' &&
+              item['tipe'] != 'Materi' &&
+              item['tipe'] != 'Arsip Jadwal',
+        ),
+      );
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _allItems
+        ..clear()
+        ..addAll(refreshedItems);
+      if (users != null) {
+        _usersList
+          ..clear()
+          ..addAll(users);
+      }
+      _loadErrorMessage = errors.isEmpty
+          ? null
+          : 'Sebagian data gagal dimuat dari server; data cache digunakan untuk bagian yang gagal. ${errors.join(' ')}';
+      _isLoading = false;
+    });
+
+    await _persistArchives();
+    if (users != null) {
+      await preferences.setString(_usersStorageKey, jsonEncode(users));
+    }
+    if (showFeedback && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            errors.isEmpty
+                ? 'Folder berhasil dimuat ulang dari server.'
+                : _loadErrorMessage!,
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _persistArchives() async {
@@ -238,6 +480,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
       ),
       builder: (sheetCtx) {
         final isLaporan = item['tipe'] == 'Laporan';
+        final isMateri = item['tipe'] == 'Materi';
         return Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 28),
           child: Column(
@@ -250,12 +493,16 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                     width: 50,
                     height: 50,
                     decoration: BoxDecoration(
-                      color: isLaporan ? _lightGreenCol : _softGreenCol,
+                      color: isLaporan || isMateri
+                          ? _lightGreenCol
+                          : _softGreenCol,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Icon(
                       isLaporan
                           ? Icons.description_outlined
+                          : isMateri
+                          ? Icons.menu_book_outlined
                           : Icons.event_available_rounded,
                       color: _primaryCol,
                       size: 26,
@@ -313,7 +560,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
               const SizedBox(height: 8),
               _DetailRow(
                 icon: Icons.calendar_today_outlined,
-                label: 'Tanggal & Waktu',
+                label: isMateri ? 'Tanggal Unggah' : 'Tanggal & Waktu',
                 value: '${item['tanggal']} • ${item['waktu'] ?? '08:00'} WIB',
                 textColor: _textPrimaryCol,
                 subColor: _textSecondaryCol,
@@ -321,7 +568,9 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
               ),
               const SizedBox(height: 14),
               Text(
-                'Ringkasan Laporan / Arsip:',
+                isMateri
+                    ? 'Ringkasan Materi:'
+                    : 'Ringkasan Laporan / Arsip:',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
@@ -347,7 +596,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                       showReportDownloadSheet(
                         context,
                         laporan: {
-                          'id': item['id'],
+                        'id': item['serverId'] ?? item['id'],
                           'judul': item['judul'],
                           'jenis': 'Laporan ${item['kategori'] ?? 'Penyuluhan'}',
                           'pelapor': item['userName'] ?? 'Penyuluh Kehutanan',
@@ -378,41 +627,45 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
               ],
               Row(
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(sheetCtx);
-                      setState(() {
-                        _allItems.removeWhere((e) => e['id'] == item['id']);
-                      });
-                      _persistArchives();
-                    },
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(
-                        color: Colors.red.withValues(alpha: 0.4),
+                  if (item['serverId'] == null)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetCtx);
+                        setState(() {
+                          _allItems.removeWhere((e) => e['id'] == item['id']);
+                        });
+                        _persistArchives();
+                      },
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(
+                          color: Colors.red.withValues(alpha: 0.4),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                       ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                    ),
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 18,
-                      color: Colors.red,
-                    ),
-                    label: const Text(
-                      'Hapus Berkas',
-                      style: TextStyle(
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 18,
                         color: Colors.red,
-                        fontWeight: FontWeight.w600,
+                      ),
+                      label: const Text(
+                        'Hapus Berkas',
+                        style: TextStyle(
+                          color: Colors.red,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  if (item['status'] != 'Selesai')
+                  if (item['serverId'] == null)
+                    const SizedBox(width: 10),
+                  if (item['serverId'] == null &&
+                      !isMateri &&
+                      item['status'] != 'Selesai')
                     Expanded(
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
@@ -494,6 +747,24 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
+              actions: [
+                IconButton(
+                  tooltip: 'Muat ulang dari server',
+                  onPressed: _isLoading
+                      ? null
+                      : () => _refreshServerData(showFeedback: true),
+                  icon: _isLoading
+                      ? SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: _primaryCol,
+                          ),
+                        )
+                      : Icon(Icons.refresh_rounded, color: _primaryCol),
+                ),
+              ],
             )
           : null,
       body: SafeArea(
@@ -513,6 +784,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
         _allItems.where((e) => e['tipe'] == 'Laporan').length;
     final totalJadwal =
         _allItems.where((e) => e['tipe'] == 'Arsip Jadwal').length;
+    final totalMateri = _allItems.where((e) => e['tipe'] == 'Materi').length;
     final screenWidth = MediaQuery.of(context).size.width;
     final horizontalPad = screenWidth >= 760 ? 28.0 : 18.0;
 
@@ -576,7 +848,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Pantau dan periksa seluruh folder laporan serta arsip jadwal kegiatan milik setiap penyuluh.',
+                            'Pantau laporan, materi penyuluhan, dan arsip kegiatan dari seluruh user.',
                             style: TextStyle(
                               color: Colors.white.withValues(alpha: 0.9),
                               fontSize: 13,
@@ -585,6 +857,25 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                           ),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Muat ulang dari server',
+                      onPressed: _isLoading
+                          ? null
+                          : () => _refreshServerData(showFeedback: true),
+                      icon: _isLoading
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.refresh_rounded,
+                              color: Colors.white,
+                            ),
                     ),
                   ],
                 ),
@@ -605,11 +896,38 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                       icon: Icons.event_available_outlined,
                       label: '$totalJadwal Total Arsip Jadwal',
                     ),
+                    _PillStat(
+                      icon: Icons.menu_book_outlined,
+                      label: '$totalMateri Materi Penyuluhan',
+                    ),
                   ],
                 ),
               ],
             ),
           ),
+
+          if (_loadErrorMessage != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _isDark
+                    ? const Color(0xFF3A3020)
+                    : const Color(0xFFFFF4E5),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _isDark
+                      ? const Color(0xFF6D542A)
+                      : const Color(0xFFFFD591),
+                ),
+              ),
+              child: Text(
+                _loadErrorMessage!,
+                style: TextStyle(color: _textPrimaryCol, fontSize: 12.5),
+              ),
+            ),
+          ],
 
           const SizedBox(height: 18),
 
@@ -737,7 +1055,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
             ..._buildCategoryFolderList(),
           ] else ...[
             Text(
-              'Seluruh Laporan & Arsip Kegiatan Semua User',
+              'Laporan, Materi & Arsip Kegiatan Semua User',
               style: TextStyle(
                 fontSize: 17.5,
                 fontWeight: FontWeight.w800,
@@ -777,6 +1095,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
           userDocs.where((e) => e['tipe'] == 'Laporan').length;
       final countJadwal =
           userDocs.where((e) => e['tipe'] == 'Arsip Jadwal').length;
+      final countMateri = userDocs.where((e) => e['tipe'] == 'Materi').length;
 
       return Container(
         margin: const EdgeInsets.only(bottom: 12),
@@ -860,6 +1179,11 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                             bg: _softGreenCol,
                             fg: AdminFolderPage.kSecondary,
                           ),
+                          _CountTag(
+                            label: '$countMateri Materi',
+                            bg: _lightGreenCol,
+                            fg: _primaryCol,
+                          ),
                         ],
                       ),
                     ],
@@ -883,6 +1207,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
       final countLaporan = docs.where((e) => e['tipe'] == 'Laporan').length;
       final countJadwal =
           docs.where((e) => e['tipe'] == 'Arsip Jadwal').length;
+      final countMateri = docs.where((e) => e['tipe'] == 'Materi').length;
 
       return Container(
         margin: const EdgeInsets.only(bottom: 10),
@@ -903,7 +1228,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                 'folderType': 'category',
                 'title': 'Folder Kategori: $cat',
                 'subtitle':
-                    'Menampilkan laporan & arsip kategori $cat dari seluruh user',
+                    'Menampilkan laporan, materi & arsip kategori $cat dari seluruh user',
                 'filterKey': cat,
               };
             });
@@ -930,7 +1255,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
             ),
           ),
           subtitle: Text(
-            '$countLaporan Laporan • $countJadwal Arsip Jadwal (Seluruh User)',
+            '$countLaporan Laporan • $countMateri Materi • $countJadwal Arsip Jadwal (Seluruh User)',
             style: TextStyle(fontSize: 12, color: _textSecondaryCol),
           ),
           trailing: Icon(
@@ -1021,7 +1346,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
   }
 
   Widget _buildFilterChips() {
-    final filters = ['Semua', 'Laporan', 'Arsip Jadwal'];
+    final filters = ['Semua', 'Laporan', 'Materi', 'Arsip Jadwal'];
     return Wrap(
       spacing: 8,
       runSpacing: 6,
@@ -1074,7 +1399,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
           ),
           alignment: Alignment.center,
           child: Text(
-            'Belum ada berkas laporan atau arsip pada folder ini.',
+            'Belum ada laporan, materi, atau arsip pada folder ini.',
             style: TextStyle(color: _textSecondaryCol),
           ),
         ),
@@ -1083,6 +1408,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
 
     return filtered.map((item) {
       final isLaporan = item['tipe'] == 'Laporan';
+      final isMateri = item['tipe'] == 'Materi';
       return Container(
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
@@ -1117,6 +1443,8 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                   child: Icon(
                     isLaporan
                         ? Icons.description_outlined
+                        : isMateri
+                        ? Icons.menu_book_outlined
                         : Icons.event_available_rounded,
                     color: _primaryCol,
                   ),
@@ -1303,6 +1631,10 @@ class _StatusBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final (Color bg, Color fg) = switch (status) {
       'Selesai' => (AdminFolderPage.kLightGreen, AdminFolderPage.kPrimary),
+      'Tersedia' => (
+        const Color(0xFFE8F2E8),
+        AdminFolderPage.kPrimary,
+      ),
       'Diproses' || 'Terjadwal' => (
         const Color(0xFFFFF4E5),
         const Color(0xFFB26A00),

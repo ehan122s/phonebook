@@ -421,7 +421,40 @@ class ReportController extends Controller
         }
         $updatePayload = $this->mergeMonitoringPayload($updatePayload, $mergedForCalc, $reportType, $user->name ?? null, isUpdate: true);
 
-        $report->update($updatePayload);
+        $oldStatus = (string) $report->status;
+        $updated = $report->update($updatePayload);
+        $newStatus = (string) $report->status;
+
+        if (
+            $updated &&
+            $this->isAdmin($user) &&
+            $newStatus !== $oldStatus &&
+            $report->user_id !== null &&
+            (int) $report->user_id !== (int) $user->id
+        ) {
+            try {
+                if (Schema::hasTable('app_notifications')) {
+                    $statusLabels = [
+                        'draft' => 'Draft',
+                        'terkirim' => 'Terkirim',
+                        'diperiksa' => 'Diperiksa',
+                        'disetujui' => 'Disetujui',
+                        'ditolak' => 'Ditolak',
+                    ];
+                    $statusLabel = $statusLabels[$newStatus] ?? ucfirst($newStatus);
+
+                    AppNotification::create([
+                        'user_id' => $report->user_id,
+                        'type' => 'laporan',
+                        'title' => 'Status Laporan Diperbarui',
+                        'message' => "Laporan \"{$report->title}\" kini berstatus {$statusLabel}.",
+                        'reference_id' => 'report_' . $report->id,
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                // Kegagalan notifikasi tidak boleh membatalkan pembaruan laporan.
+            }
+        }
 
         if ($request->hasFile('photo')) {
             try {

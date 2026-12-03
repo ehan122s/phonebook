@@ -1,11 +1,3 @@
-// ============================================================================
-// [KHUSUS ADMIN - HALAMAN UTAMA PANEL ADMINISTRATOR]
-// Lokasi: frontend/lib/pages/admin/admin_page.dart
-//
-// File ini hanya bertugas mengatur state utama, sinkronisasi data,
-// dan navigasi antar modul admin yang telah dipisahkan secara modular.
-// ============================================================================
-
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -297,25 +289,120 @@ class _AdminPageState extends State<AdminPage> {
     );
     if (result.success && result.data != null && mounted) {
       final data = result.data!;
+      final summary = data['summary'] is Map
+          ? Map<String, dynamic>.from(data['summary'])
+          : <String, dynamic>{};
+      final recentReports = data['recent_reports'] is List
+          ? List<dynamic>.from(data['recent_reports'])
+          : <dynamic>[];
       setState(() {
-        _monitoringSummary = data['summary'] is Map
-            ? Map<String, dynamic>.from(data['summary'])
-            : const {};
+        _monitoringSummary = summary;
         _monitoringComparison = data['comparison'] is Map
             ? Map<String, dynamic>.from(data['comparison'])
             : const {};
-        _monitoringReports = data['recent_reports'] is List
-            ? data['recent_reports']
-            : [];
+        _monitoringReports = recentReports;
         _monitoringPeriodStats = data['stats_by_period'] is List
             ? data['stats_by_period']
             : [];
         _lastActiveUsers = data['last_active_users'] is List
             ? data['last_active_users']
             : [];
+        _recentReports
+          ..clear()
+          ..addAll(recentReports.map(_mapDashboardReport));
+        _totalJadwalCount = _toCount(summary['total_schedules']);
+        _totalMateriCount = _toCount(summary['total_materials']);
       });
     }
     if (mounted) setState(() => _isLoadingMonitoring = false);
+  }
+
+  int _toCount(dynamic value) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
+  Map<String, String> _mapDashboardReport(dynamic value) {
+    final report = value is Map
+        ? Map<String, dynamic>.from(value)
+        : <String, dynamic>{};
+    final user = report['user'] is Map
+        ? Map<String, dynamic>.from(report['user'])
+        : <String, dynamic>{};
+    final category = report['category'] is Map
+        ? Map<String, dynamic>.from(report['category'])
+        : <String, dynamic>{};
+    final statusApi = (report['status'] ?? 'draft').toString().toLowerCase();
+    final status = switch (statusApi) {
+      'disetujui' => 'Selesai',
+      'diperiksa' || 'terkirim' => 'Diproses',
+      'ditolak' => 'Ditolak',
+      'draft' => 'Draft',
+      _ => 'Diproses',
+    };
+    final rawDate = (report['activity_date'] ?? report['created_at'] ?? '')
+        .toString();
+    final datePart = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+    final dateParts = datePart.split('-');
+    final tanggal = dateParts.length == 3
+        ? '${dateParts[2]}/${dateParts[1]}/${dateParts[0]}'
+        : (datePart.isEmpty ? '-' : datePart);
+
+    return {
+      'id': (report['id'] ?? '').toString(),
+      'judul': (report['title'] ?? 'Laporan Kegiatan').toString(),
+      'pelapor': (user['name'] ?? report['user_name'] ?? 'Pengguna').toString(),
+      'lokasi': (report['location'] ?? '-').toString(),
+      'kategori': (category['name'] ??
+              report['category_name'] ??
+              report['report_type'] ??
+              'Penyuluhan')
+          .toString(),
+      'tanggal': tanggal,
+      'status': status,
+      'statusApi': statusApi,
+    };
+  }
+
+  Future<void> _verifyRecentReport(Map<String, dynamic> report) async {
+    final reportId = int.tryParse((report['id'] ?? '').toString());
+    if (reportId == null || reportId <= 0 || report['statusApi'] == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Laporan ini bukan data server dan tidak dapat diverifikasi secara online.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final updated = await AdminService.updateReportStatus(
+      reportId,
+      'disetujui',
+    );
+    if (!mounted) return;
+    if (!updated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Verifikasi gagal disimpan ke server. Periksa koneksi dan sesi Admin, lalu coba lagi.',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    await _fetchMonitoringData();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Laporan "${report['judul'] ?? 'Laporan Kegiatan'}" berhasil diverifikasi/disetujui di server.',
+        ),
+      ),
+    );
   }
 
   List<Map<String, String>> get _filteredUsers {
@@ -537,14 +624,7 @@ class _AdminPageState extends State<AdminPage> {
         onRefresh: () => _fetchUsersFromBackend(showFeedback: true),
         onLogout: _handleLogout,
         onReportFilterChanged: (f) => setState(() => _reportFilterStatus = f),
-        onVerifyReport: (lap) {
-          setState(() => lap['status'] = 'Selesai');
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Laporan "${lap['judul']}" diverifikasi Selesai.'),
-            ),
-          );
-        },
+        onVerifyReport: _verifyRecentReport,
       ),
       1 => AdminUsersSection(
         isWideScreen: isWideScreen,
