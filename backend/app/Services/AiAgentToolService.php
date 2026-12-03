@@ -6,6 +6,11 @@ use App\Models\AppNotification;
 use App\Models\AppUpdate;
 use App\Models\BugReport;
 use App\Models\Category;
+use App\Models\Kth;
+use App\Models\KthAttendance;
+use App\Models\KthAttendanceDetail;
+use App\Models\KthLegalitasDocument;
+use App\Models\KthMember;
 use App\Models\Material;
 use App\Models\Report;
 use App\Models\ReportTemplate;
@@ -198,6 +203,38 @@ class AiAgentToolService
             [
                 'type' => 'function',
                 'function' => [
+                    'name' => 'get_kths',
+                    'description' => 'Baca daftar KTH milik pengguna (atau seluruh KTH untuk admin), dengan filter opsional nama/lokasi dan status legalitas.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'search' => ['type' => 'string'],
+                            'status_legalitas' => [
+                                'type' => 'string',
+                                'enum' => ['lengkap', 'belum_lengkap'],
+                            ],
+                            'limit' => ['type' => 'integer'],
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'get_kth_detail',
+                    'description' => 'Baca detail satu KTH milik pengguna (atau KTH mana pun untuk admin), dokumen legalitas, ringkasan anggota, dan absensi terakhir.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'kth_id' => ['type' => 'integer'],
+                        ],
+                        'required' => ['kth_id'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
                     'name' => 'get_app_info',
                     'description' => 'Ambil panduan fitur aplikasi Phonebook atau info rilis update terbaru.',
                     'parameters' => [
@@ -272,6 +309,8 @@ class AiAgentToolService
             'get_app_info' => (strtolower(trim((string) ($arguments['topic'] ?? ''))) === 'update')
                 ? $this->getAppUpdateInfo()
                 : $this->getAppFeaturesGuide($arguments),
+            'get_kths' => $this->getKths($arguments, $user),
+            'get_kth_detail' => $this->getKthDetail($arguments, $user),
 
             // Backward-compatible direct tool names
             'get_user_reports' => $this->getUserReports($arguments, $user),
@@ -312,6 +351,245 @@ class AiAgentToolService
     private function isAdmin(User $user): bool
     {
         return strtolower((string) ($user->role ?? 'user')) === 'admin';
+    }
+
+    private function getKths(array $arguments, User $user): array
+    {
+        try {
+            if (!Schema::connection('db_laporan')->hasTable('kths')) {
+                return [
+                    'ok' => true,
+                    'available' => false,
+                    'total_returned' => 0,
+                    'kths' => [],
+                ];
+            }
+
+            $query = Kth::on('db_laporan');
+            if (!$this->isAdmin($user)) {
+                $query->where('user_id', $user->id);
+            }
+
+            $search = trim((string) ($arguments['search'] ?? ''));
+            if ($search !== '') {
+                $term = '%' . strtolower($search) . '%';
+                $query->where(function ($builder) use ($term) {
+                    foreach ([
+                        'nama_kth',
+                        'kode_kth',
+                        'desa_kelurahan',
+                        'kecamatan',
+                        'kabupaten_kota',
+                        'ketua',
+                    ] as $column) {
+                        $builder->orWhereRaw("LOWER(COALESCE({$column}, '')) LIKE ?", [$term]);
+                    }
+                });
+            }
+
+            $legalitasStatus = strtolower(trim((string) ($arguments['status_legalitas'] ?? '')));
+            if (in_array($legalitasStatus, ['lengkap', 'belum_lengkap'], true)) {
+                $query->whereRaw('LOWER(COALESCE(status_legalitas, \'\')) = ?', [$legalitasStatus]);
+            }
+
+            $limit = max(1, min((int) ($arguments['limit'] ?? 10), 20));
+            $kths = $query->orderByDesc('updated_at')
+                ->orderByDesc('id')
+                ->limit($limit)
+                ->get([
+                    'id',
+                    'user_id',
+                    'nama_kth',
+                    'kode_kth',
+                    'desa_kelurahan',
+                    'kecamatan',
+                    'kabupaten_kota',
+                    'ketua',
+                    'jumlah_anggota',
+                    'status_legalitas',
+                ]);
+
+            $documentCounts = [];
+            if (
+                $kths->isNotEmpty() &&
+                Schema::connection('db_laporan')->hasTable('kth_legalitas_documents')
+            ) {
+                $documentCounts = KthLegalitasDocument::on('db_laporan')
+                    ->whereIn('kth_id', $kths->pluck('id'))
+                    ->selectRaw('kth_id, COUNT(*) as aggregate')
+                    ->groupBy('kth_id')
+                    ->pluck('aggregate', 'kth_id')
+                    ->all();
+            }
+
+            return [
+                'ok' => true,
+                'available' => true,
+                'total_returned' => $kths->count(),
+                'kths' => $kths->map(fn (Kth $kth) => [
+                    'id' => $kth->id,
+                    'nama_kth' => $kth->nama_kth,
+                    'kode_kth' => $kth->kode_kth,
+                    'desa_kelurahan' => $kth->desa_kelurahan,
+                    'kecamatan' => $kth->kecamatan,
+                    'kabupaten_kota' => $kth->kabupaten_kota,
+                    'ketua' => $kth->ketua,
+                    'jumlah_anggota' => (int) ($kth->jumlah_anggota ?? 0),
+                    'status_legalitas' => $kth->status_legalitas,
+                    'legalitas_documents_count' => (int) ($documentCounts[$kth->id] ?? 0),
+                ])->values()->all(),
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'ok' => false,
+                'error' => 'Data KTH tidak dapat dimuat saat ini.',
+            ];
+        }
+    }
+
+    private function getKthDetail(array $arguments, User $user): array
+    {
+        $kthId = (int) ($arguments['kth_id'] ?? 0);
+        if ($kthId <= 0) {
+            return ['ok' => false, 'error' => 'ID KTH tidak valid.'];
+        }
+
+        try {
+            if (!Schema::connection('db_laporan')->hasTable('kths')) {
+                return ['ok' => false, 'error' => 'Data KTH belum tersedia di server ini.'];
+            }
+
+            $query = Kth::on('db_laporan');
+            if (!$this->isAdmin($user)) {
+                $query->where('user_id', $user->id);
+            }
+            $kth = $query->find($kthId);
+            if (!$kth) {
+                return ['ok' => false, 'error' => 'Data KTH tidak ditemukan atau Anda tidak memiliki akses.'];
+            }
+
+            $documents = collect();
+            if (Schema::connection('db_laporan')->hasTable('kth_legalitas_documents')) {
+                $documents = KthLegalitasDocument::on('db_laporan')
+                    ->where('kth_id', $kth->id)
+                    ->orderByDesc('created_at')
+                    ->limit(30)
+                    ->get([
+                        'id',
+                        'nama_dokumen',
+                        'jenis_legalitas',
+                        'nomor_dokumen',
+                        'tanggal_penerbitan',
+                        'tanggal_berlaku',
+                        'instansi_penerbit',
+                        'keterangan',
+                        'original_name',
+                        'file_type',
+                    ]);
+            }
+
+            $memberSummary = [
+                'total' => (int) ($kth->jumlah_anggota ?? 0),
+                'terdaftar' => 0,
+                'aktif' => 0,
+                'nonaktif' => 0,
+                'by_jabatan' => [],
+            ];
+            if (Schema::connection('db_laporan')->hasTable('kth_members')) {
+                $members = KthMember::on('db_laporan')
+                    ->where('kth_id', $kth->id)
+                    ->get(['nama_lengkap', 'jabatan', 'is_active']);
+                $memberSummary = [
+                    'total' => (int) ($kth->jumlah_anggota ?? $members->count()),
+                    'terdaftar' => $members->count(),
+                    'aktif' => $members->where('is_active', true)->count(),
+                    'nonaktif' => $members->where('is_active', false)->count(),
+                    'by_jabatan' => $members
+                        ->groupBy(fn ($member) => trim((string) ($member->jabatan ?: 'Tanpa jabatan')))
+                        ->map(fn ($group) => $group->count())
+                        ->all(),
+                ];
+            }
+
+            $latestAttendance = null;
+            if (Schema::connection('db_laporan')->hasTable('kth_attendances')) {
+                $attendance = KthAttendance::on('db_laporan')
+                    ->where('kth_id', $kth->id)
+                    ->orderByDesc('tanggal_kegiatan')
+                    ->orderByDesc('id')
+                    ->first([
+                        'id',
+                        'nama_kegiatan',
+                        'tanggal_kegiatan',
+                        'waktu_kegiatan',
+                        'lokasi_kegiatan',
+                        'status_absensi',
+                    ]);
+
+                if ($attendance) {
+                    $attendanceSummary = [];
+                    if (Schema::connection('db_laporan')->hasTable('kth_attendance_details')) {
+                        $attendanceSummary = KthAttendanceDetail::on('db_laporan')
+                            ->where('attendance_id', $attendance->id)
+                            ->selectRaw('status_kehadiran, COUNT(*) as aggregate')
+                            ->groupBy('status_kehadiran')
+                            ->pluck('aggregate', 'status_kehadiran')
+                            ->all();
+                    }
+                    $latestAttendance = [
+                        'nama_kegiatan' => $attendance->nama_kegiatan,
+                        'tanggal_kegiatan' => $attendance->tanggal_kegiatan?->format('Y-m-d'),
+                        'waktu_kegiatan' => $attendance->waktu_kegiatan,
+                        'lokasi_kegiatan' => $attendance->lokasi_kegiatan,
+                        'status_absensi' => $attendance->status_absensi,
+                        'ringkasan_kehadiran' => $attendanceSummary,
+                    ];
+                }
+            }
+
+            return [
+                'ok' => true,
+                'kth' => [
+                    'id' => $kth->id,
+                    'nama_kth' => $kth->nama_kth,
+                    'kode_kth' => $kth->kode_kth,
+                    'tahun_pembentukan' => $kth->tahun_pembentukan,
+                    'status_kth' => $kth->status_kth,
+                    'kategori_kelompok' => $kth->kategori_kelompok,
+                    'ketua' => $kth->ketua,
+                    'sekretaris' => $kth->sekretaris,
+                    'bendahara' => $kth->bendahara,
+                    'jumlah_anggota' => (int) ($kth->jumlah_anggota ?? 0),
+                    'desa_kelurahan' => $kth->desa_kelurahan,
+                    'kecamatan' => $kth->kecamatan,
+                    'kabupaten_kota' => $kth->kabupaten_kota,
+                    'alamat_lengkap' => $kth->alamat_lengkap,
+                    'status_legalitas' => $kth->status_legalitas,
+                    'nomor_legalitas' => $kth->nomor_legalitas,
+                    'tanggal_penerbitan' => $kth->tanggal_penerbitan?->format('Y-m-d'),
+                    'instansi_penerbit' => $kth->instansi_penerbit,
+                ],
+                'legalitas_documents' => $documents->map(fn (KthLegalitasDocument $document) => [
+                    'id' => $document->id,
+                    'nama_dokumen' => $document->nama_dokumen,
+                    'jenis_legalitas' => $document->jenis_legalitas,
+                    'nomor_dokumen' => $document->nomor_dokumen,
+                    'tanggal_penerbitan' => $document->tanggal_penerbitan?->format('Y-m-d'),
+                    'tanggal_berlaku' => $document->tanggal_berlaku?->format('Y-m-d'),
+                    'instansi_penerbit' => $document->instansi_penerbit,
+                    'keterangan' => Str::limit((string) ($document->keterangan ?? ''), 200),
+                    'nama_file' => $document->original_name,
+                    'tipe_file' => $document->file_type,
+                ])->values()->all(),
+                'members_summary' => $memberSummary,
+                'latest_attendance' => $latestAttendance,
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'ok' => false,
+                'error' => 'Detail KTH tidak dapat dimuat saat ini.',
+            ];
+        }
     }
 
     private function requireConfirmation(array $arguments, array $preview, string $actionLabel): ?array

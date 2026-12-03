@@ -30,6 +30,7 @@ class _AiAgentPageState extends State<AiAgentPage> {
 
   static const List<String> _starterPrompts = [
     'Rangkum laporan terbaru saya',
+    'Ringkas data KTH dan status legalitas saya',
     'Bantu susun laporan penyuluhan kehutanan',
     'Cek jadwal kegiatan saya minggu ini',
     'Bandingkan target 30 peserta & hasil 24 peserta',
@@ -401,6 +402,18 @@ class _AiAgentPageState extends State<AiAgentPage> {
     final styleSheet = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
       p: baseTextStyle,
       pPadding: EdgeInsets.zero,
+      tableHead: baseTextStyle.copyWith(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w700,
+        color: strongColor,
+      ),
+      tableBody: baseTextStyle.copyWith(fontSize: 13.5, height: 1.4),
+      tableBorder: TableBorder.all(color: borderColor, width: 1),
+      tableCellsPadding: const EdgeInsets.symmetric(
+        horizontal: 10,
+        vertical: 8,
+      ),
+      tableColumnWidth: const IntrinsicColumnWidth(),
       strong: baseTextStyle.copyWith(
         fontWeight: FontWeight.w700,
         color: strongColor,
@@ -479,15 +492,110 @@ class _AiAgentPageState extends State<AiAgentPage> {
       ),
     );
 
-    return MarkdownBody(
-      data: msg.content,
-      selectable: true,
-      shrinkWrap: true,
-      fitContent: true,
-      softLineBreak: true,
-      styleSheet: styleSheet,
-      onTapLink: (_, href, _) => _handleMarkdownLink(href),
+    final segments = _splitMarkdownTables(msg.content);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: segments.map((segment) {
+        if (segment.isTable) {
+          return Container(
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF17211A)
+                  : const Color(0xFFF8FBF8),
+              border: Border.all(color: borderColor),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: IntrinsicWidth(
+                child: MarkdownBody(
+                  data: segment.content,
+                  selectable: true,
+                  shrinkWrap: true,
+                  fitContent: true,
+                  softLineBreak: true,
+                  styleSheet: styleSheet,
+                  onTapLink: (_, href, _) => _handleMarkdownLink(href),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return MarkdownBody(
+          data: segment.content,
+          selectable: true,
+          shrinkWrap: true,
+          fitContent: true,
+          softLineBreak: true,
+          styleSheet: styleSheet,
+          onTapLink: (_, href, _) => _handleMarkdownLink(href),
+        );
+      }).toList(),
     );
+  }
+
+  List<({String content, bool isTable})> _splitMarkdownTables(String content) {
+    final lines = content.split('\n');
+    final segments = <({String content, bool isTable})>[];
+    final textLines = <String>[];
+    var index = 0;
+
+    void flushText() {
+      if (textLines.isEmpty) return;
+      final text = textLines.join('\n').trim();
+      if (text.isNotEmpty) segments.add((content: text, isTable: false));
+      textLines.clear();
+    }
+
+    while (index < lines.length) {
+      if (index + 1 < lines.length &&
+          lines[index].contains('|') &&
+          _markdownTableColumnCount(lines[index]) >= 2 &&
+          _markdownTableColumnCount(lines[index]) ==
+              _markdownTableColumnCount(lines[index + 1]) &&
+          _isMarkdownTableSeparator(lines[index + 1])) {
+        flushText();
+        final tableLines = <String>[lines[index], lines[index + 1]];
+        index += 2;
+        while (index < lines.length &&
+            lines[index].contains('|') &&
+            lines[index].trim().isNotEmpty) {
+          tableLines.add(lines[index]);
+          index++;
+        }
+        segments.add((content: tableLines.join('\n'), isTable: true));
+        continue;
+      }
+
+      textLines.add(lines[index]);
+      index++;
+    }
+
+    flushText();
+    if (segments.isEmpty) {
+      return [(content: content, isTable: false)];
+    }
+    return segments;
+  }
+
+  bool _isMarkdownTableSeparator(String line) {
+    final cells = _markdownTableCells(line);
+    return cells.length >= 2 &&
+        cells.every(
+          (cell) => RegExp(r'^\s*:?-{3,}:?\s*$').hasMatch(cell),
+        );
+  }
+
+  int _markdownTableColumnCount(String line) => _markdownTableCells(line).length;
+
+  List<String> _markdownTableCells(String line) {
+    return line.trim().replaceFirst(RegExp(r'^\|'), '').replaceFirst(
+          RegExp(r'\|$'),
+          '',
+        ).split('|');
   }
 
   @override

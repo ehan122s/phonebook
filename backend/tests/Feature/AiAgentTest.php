@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -316,6 +317,29 @@ class AiAgentTest extends TestCase
         ], $this->user1);
         $this->assertTrue($profileRes['ok']);
         $this->assertEquals('CDK Wilayah V Garut Selatan', $profileRes['profile']['wilayah']);
+    }
+
+    public function test_kth_read_tools_are_available_and_handle_missing_kth_schema_safely(): void
+    {
+        $toolService = app(\App\Services\AiAgentToolService::class);
+        $toolNames = collect($toolService->getToolDefinitions())
+            ->map(fn (array $definition) => $definition['function']['name'] ?? null)
+            ->all();
+
+        $this->assertContains('get_kths', $toolNames);
+        $this->assertContains('get_kth_detail', $toolNames);
+        $this->assertFalse($toolService->executeTool(
+            'get_kth_detail',
+            ['kth_id' => 0],
+            $this->user1,
+        )['ok']);
+
+        if (!Schema::connection('db_laporan')->hasTable('kths')) {
+            $result = $toolService->executeTool('get_kths', [], $this->user1);
+            $this->assertTrue($result['ok']);
+            $this->assertFalse($result['available']);
+            $this->assertSame([], $result['kths']);
+        }
     }
 
     public function test_pgsql_connection_resolver_prepares_booleans_as_sql_boolean_literals(): void

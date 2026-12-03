@@ -3,7 +3,7 @@
 return [
 
     'fonnte' => [
-        'token' => env('FONNTE_TOKEN') ?: base64_decode('ek43bjhiWlZKRTlONTJmdGpVdVg='),
+        'token' => env('FONNTE_TOKEN', ''),
     ],
 
     'google' => [
