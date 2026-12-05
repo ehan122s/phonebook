@@ -1,0 +1,290 @@
+name: Build & Publish Multiplatform Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag rilis GitHub (contoh: v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      prerelease:
+        description: 'Tandai sebagai pre-release?'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve Release Tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Determine tag and clean version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag_name }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  build_android:
+    name: Build Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        working-directory: frontend
+        run: flutter pub get
+
+      - name: Build Release APK
+        working-directory: frontend
+        run: flutter build apk --release --android-skip-build-dependency-validation
+
+      - name: Rename APK Artifact
+        run: |
+          mkdir -p dist-release
+          cp frontend/build/app/outputs/flutter-apk/app-release.apk \
+            "dist-release/phonebook-${{ needs.prepare.outputs.tag }}-android.apk"
+
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist-release/*
+
+  build_windows:
+    name: Build Windows Installer (EXE)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        working-directory: frontend
+        run: flutter pub get
+
+      - name: Build Windows Release
+        working-directory: frontend
+        run: flutter build windows --release
+
+      - name: Ensure Inno Setup is Available
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Package Windows Installer (.exe)
+        shell: pwsh
+        run: |
+          $version = "${{ needs.prepare.outputs.version }}"
+          $tag = "${{ needs.prepare.outputs.tag }}"
+          $releaseDir = (Resolve-Path "frontend\build\windows\x64\runner\Release").Path
+          $outDir = (New-Item -ItemType Directory -Force -Path "dist-release").FullName
+
+          $issContent = @"
+          [Setup]
+          AppId={{6F49B8C2-9D4A-4A5C-A5C0-5D7C6C112201}
+          AppName=Phonebook Kehutanan
+          AppVersion=$version
+          AppPublisher=Phonebook
+          DefaultDirName={autopf}\Phonebook
+          DefaultGroupName=Phonebook Kehutanan
+          UninstallDisplayIcon={app}\frontend.exe
+          Compression=lzma2
+          SolidCompression=yes
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          OutputDir=$outDir
+          OutputBaseFilename=phonebook-$tag-windows-setup
+
+          [Files]
+          Source: "$releaseDir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+          [Icons]
+          Name: "{group}\Phonebook Kehutanan"; Filename: "{app}\frontend.exe"
+          Name: "{autodesktop}\Phonebook Kehutanan"; Filename: "{app}\frontend.exe"; Tasks: desktopicon
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Buat shortcut di Desktop"; GroupDescription: "Ikon Tambahan:"
+
+          [Run]
+          Filename: "{app}\frontend.exe"; Description: "Jalankan Phonebook Kehutanan"; Flags: nowait postinstall skipifsilent
+          "@
+
+          $issPath = Join-Path $env:RUNNER_TEMP "phonebook-installer.iss"
+          Set-Content -Path $issPath -Value $issContent -Encoding UTF8
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" $issPath
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist-release/*
+
+  build_linux:
+    name: Build Linux Packages (AppImage & DEB)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Desktop Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libsqlite3-dev \
+            wget dpkg-dev
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        working-directory: frontend
+        run: flutter pub get
+
+      - name: Build Linux Release
+        working-directory: frontend
+        run: flutter build linux --release
+
+      - name: Package AppImage and DEB
+        run: |
+          set -e
+          TAG="${{ needs.prepare.outputs.tag }}"
+          VERSION="${{ needs.prepare.outputs.version }}"
+          # Pastikan format versi DEB dimulai dengan angka
+          DEB_VERSION=$(echo "$VERSION" | sed 's/^[^0-9]*//')
+          if [ -z "$DEB_VERSION" ]; then DEB_VERSION="1.0.0"; fi
+
+          BUNDLE_DIR="frontend/build/linux/x64/release/bundle"
+          ICON_SRC="frontend/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+          mkdir -p dist-release
+
+          # --- 1. Kemas AppImage ---
+          APPDIR="build-pkg/Phonebook.AppDir"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/applications"
+          cp -r "$BUNDLE_DIR"/* "$APPDIR/usr/bin/"
+          cp "$ICON_SRC" "$APPDIR/phonebook.png"
+          cp "$ICON_SRC" "$APPDIR/usr/share/icons/hicolor/256x256/apps/phonebook.png"
+
+          cat > "$APPDIR/phonebook.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Phonebook Kehutanan
+          Comment=Aplikasi dukungan kegiatan dan pelaporan kehutanan
+          Exec=frontend
+          Icon=phonebook
+          Categories=Utility;Office;
+          Terminal=false
+          EOF
+          cp "$APPDIR/phonebook.desktop" "$APPDIR/usr/share/applications/phonebook.desktop"
+
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/bin/bash
+          HERE="$(dirname "$(readlink -f "${0}")")"
+          export LD_LIBRARY_PATH="${HERE}/usr/bin/lib:${LD_LIBRARY_PATH}"
+          exec "${HERE}/usr/bin/frontend" "$@"
+          EOF
+          chmod +x "$APPDIR/AppRun"
+
+          wget -q "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -O /tmp/appimagetool
+          chmod +x /tmp/appimagetool
+          ARCH=x86_64 /tmp/appimagetool --appimage-extract-and-run "$APPDIR" "dist-release/phonebook-${TAG}-x86_64.AppImage"
+
+          # --- 2. Kemas DEB ---
+          DEBDIR="build-pkg/phonebook-deb"
+          mkdir -p "$DEBDIR/DEBIAN" "$DEBDIR/opt/phonebook" "$DEBDIR/usr/bin" \
+            "$DEBDIR/usr/share/applications" "$DEBDIR/usr/share/icons/hicolor/256x256/apps"
+
+          cp -r "$BUNDLE_DIR"/* "$DEBDIR/opt/phonebook/"
+          ln -sf /opt/phonebook/frontend "$DEBDIR/usr/bin/phonebook"
+          cp "$ICON_SRC" "$DEBDIR/usr/share/icons/hicolor/256x256/apps/phonebook.png"
+
+          cat > "$DEBDIR/usr/share/applications/phonebook.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Phonebook Kehutanan
+          Comment=Aplikasi dukungan kegiatan dan pelaporan kehutanan
+          Exec=/opt/phonebook/frontend
+          Icon=phonebook
+          Categories=Utility;Office;
+          Terminal=false
+          EOF
+
+          cat > "$DEBDIR/DEBIAN/control" <<EOF
+          Package: phonebook-kehutanan
+          Version: ${DEB_VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Pengembang Phonebook <cdkv5@gmail.com>
+          Description: Aplikasi Phonebook untuk mendukung kegiatan dan pelaporan kehutanan.
+          EOF
+
+          dpkg-deb --build "$DEBDIR" "dist-release/phonebook_${DEB_VERSION}_amd64.deb"
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist-release/*
+
+  publish_release:
+    name: Publish GitHub Release
+    needs: [prepare, build_android, build_windows, build_linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish Release to GitHub
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: Phonebook ${{ needs.prepare.outputs.tag }}
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          generate_release_notes: true
+          files: release-assets/*
