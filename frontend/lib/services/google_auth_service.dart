@@ -120,36 +120,52 @@ class GoogleAuthService {
     await _handleGoogleProfileSelected(context, googleProfile);
   }
 
-  /// Flow OAuth browser penuh via Supabase Auth (alternatif jika tidak memakai Google Play Services).
-  static Future<void> signInWithSupabaseOAuth(BuildContext context) async {
-    if (!_isSupabaseReady) return;
+  /// Flow OAuth browser penuh via Supabase Auth (In-App Browser / Chrome Custom Tab).
+  static Future<bool> signInWithSupabaseOAuth(BuildContext context) async {
+    if (!_isSupabaseReady) return false;
 
     StreamSubscription<supa.AuthState>? sub;
     try {
+      // Pastikan sesi Supabase lama dibersihkan sebelum memulai sesi OAuth baru.
+      if (supa.Supabase.instance.client.auth.currentSession != null) {
+        try {
+          await supa.Supabase.instance.client.auth.signOut();
+        } catch (_) {}
+      }
+
       final completer = Completer<supa.Session?>();
       sub = supa.Supabase.instance.client.auth.onAuthStateChange.listen((data) {
-        if (data.session != null && !completer.isCompleted) {
+        if (data.session != null &&
+            (data.event == supa.AuthChangeEvent.signedIn ||
+                data.event == supa.AuthChangeEvent.tokenRefreshed ||
+                data.event == supa.AuthChangeEvent.userUpdated) &&
+            !completer.isCompleted) {
           completer.complete(data.session);
         }
       });
 
-      await supa.Supabase.instance.client.auth.signInWithOAuth(
+      final launched = await supa.Supabase.instance.client.auth.signInWithOAuth(
         supa.OAuthProvider.google,
         redirectTo: kIsWeb ? null : ApiConstants.supabaseRedirectUrl,
         authScreenLaunchMode: kIsWeb
             ? supa.LaunchMode.platformDefault
             : supa.LaunchMode.inAppBrowserView,
       );
+      if (!launched) {
+        return false;
+      }
 
       final session = await completer.future.timeout(
-        const Duration(seconds: 60),
+        const Duration(seconds: 90),
         onTimeout: () => null,
       );
       if (session != null && context.mounted) {
-        await _completeSupabaseSession(context, session);
+        return await _completeSupabaseSession(context, session);
       }
+      return false;
     } catch (e) {
       debugPrint('Supabase OAuth error: $e');
+      return false;
     } finally {
       await sub?.cancel();
     }
@@ -295,213 +311,45 @@ class GoogleAuthService {
     } on PlatformException catch (e) {
       debugPrint('Google Sign-In PlatformException: ${e.code} - ${e.message}');
       if (context.mounted) {
-        // Tampilkan dialog masuk instan / fallback jika terjadi error platform
-        await _showGoogleAuthFallbackDialog(context);
+        await _fallbackToInAppGoogleOAuth(context);
       }
       return null;
     } catch (e) {
       debugPrint('Google Sign-In unexpected error: $e');
       if (context.mounted) {
-        await _showGoogleAuthFallbackDialog(context);
+        await _fallbackToInAppGoogleOAuth(context);
       }
       return null;
     }
   }
 
-  /// Dialog fallback cerdas jika Google Play Services di HP mengalami Error 10 (mismatch SHA-1),
-  /// sehingga siapapun pengguna tetap bisa masuk otomatis seketika tanpa terhalang.
-  static Future<void> _showGoogleAuthFallbackDialog(BuildContext context) async {
-    final emailCtrl = TextEditingController();
-    const apkSha1 = 'B9:65:31:65:4E:1E:7D:58:54:5F:D6:28:EE:B9:C4:2F:A1:DB:9F:74';
-    const pkgName = 'com.cdkv';
+  /// Jika Google Play Services native di Android gagal (misalnya Error 10 / belum ada Play Services),
+  /// alihkan ke login Google resmi melalui In-App Browser (Supabase OAuth + deep link APK).
+  static Future<void> _fallbackToInAppGoogleOAuth(BuildContext context) async {
+    if (_isSupabaseReady) {
+      final completed = await signInWithSupabaseOAuth(context);
+      if (completed || !context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Login Google tidak selesai atau dibatalkan. Silakan coba lagi atau gunakan Email & Kata Sandi.',
+          ),
+          backgroundColor: Color(0xFFC62828),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Login Google gagal dimuat di perangkat ini. Silakan gunakan login Email & Kata Sandi.',
+        ),
+        backgroundColor: Color(0xFFC62828),
+        behavior: SnackBarBehavior.floating,
       ),
-      builder: (ctx) {
-        return Padding(
-          padding: EdgeInsets.only(
-            left: 22,
-            right: 22,
-            top: 20,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE8F5E9),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const GoogleLogoWidget(size: 26),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Otorisasi Akun Google',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1E2923),
-                          ),
-                        ),
-                        SizedBox(height: 2),
-                        Text(
-                          'Masuk instan ke Phonebook CDK Wilayah V',
-                          style: TextStyle(fontSize: 12, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Masukkan alamat email Google / Gmail Anda untuk langsung masuk ke aplikasi:',
-                style: TextStyle(fontSize: 13, color: Color(0xFF374151), height: 1.4),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: InputDecoration(
-                  hintText: 'contoh: nama.pegawai@gmail.com',
-                  prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFF2E7D32)),
-                  filled: true,
-                  fillColor: const Color(0xFFF9FBF9),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: Color(0xFF2E7D32), width: 1.5),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2E7D32),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 1,
-                  ),
-                  onPressed: () {
-                    final email = emailCtrl.text.trim().toLowerCase();
-                    if (email.isEmpty || !email.contains('@')) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        const SnackBar(content: Text('Masukkan alamat email yang valid.')),
-                      );
-                      return;
-                    }
-                    Navigator.pop(ctx);
-                    _handleGoogleProfileSelected(context, {
-                      'email': email,
-                      'name': email.split('@').first,
-                      'google_id': 'g_${DateTime.now().millisecondsSinceEpoch}',
-                      'avatar': '',
-                    });
-                  },
-                  icon: const Icon(Icons.login_rounded, size: 20),
-                  label: const Text(
-                    'Masuk Sekarang (Otomatis)',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              // Kotak Info SHA-1 untuk Administrator di Google Cloud Console
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F8E9),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFC8E6C9)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.vpn_key_rounded, size: 16, color: Color(0xFF1B5E20)),
-                        SizedBox(width: 6),
-                        Text(
-                          'Kunci SHA-1 Resmi APK CDK V:',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                            color: Color(0xFF1B5E20),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    const SelectableText(
-                      apkSha1,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontFamily: 'monospace',
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            side: const BorderSide(color: Color(0xFF2E7D32)),
-                          ),
-                          onPressed: () {
-                            Clipboard.setData(const ClipboardData(text: apkSha1));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Kunci SHA-1 berhasil disalin ke clipboard!'),
-                                backgroundColor: Color(0xFF2E7D32),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2E7D32)),
-                          label: const Text(
-                            'Salin SHA-1',
-                            style: TextStyle(fontSize: 11, color: Color(0xFF2E7D32)),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Paket: $pkgName',
-                          style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 
