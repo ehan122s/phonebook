@@ -269,28 +269,6 @@ class MaterialController extends Controller
         }
 
         if ($filePath !== '' && $this->supabaseStorage->isConfigured()) {
-            if ($inline) {
-                if ((bool) config('services.supabase.storage_public', false)) {
-                    $baseUrl = rtrim((string) config('services.supabase.url'), '/');
-                    $bucket = trim($this->resolveBucket(), '/');
-                    $encodedPath = implode('/', array_map('rawurlencode', explode('/', ltrim($filePath, '/'))));
-                    return redirect("{$baseUrl}/storage/v1/object/public/{$bucket}/{$encodedPath}");
-                }
-
-                try {
-                    $signedUrl = $this->supabaseStorage->createSignedUrl($this->resolveBucket(), $filePath, 600);
-                    if ($signedUrl !== '') {
-                        return redirect($signedUrl);
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning('Material Supabase signed URL preview fallback', [
-                        'material_id' => $material->id,
-                        'path' => $filePath,
-                        'error' => $e->getMessage(),
-                    ]);
-                }
-            }
-
             try {
                 $downloaded = $this->supabaseStorage->download($this->resolveBucket(), $filePath);
                 $contentType = $downloaded['content_type'] ?: $fallbackMime;
@@ -300,6 +278,7 @@ class MaterialController extends Controller
                 return response($downloaded['content'], 200, [
                     'Content-Type' => $contentType,
                     'Content-Disposition' => $disposition,
+                    'X-Content-Type-Options' => 'nosniff',
                     'Cache-Control' => $inline ? 'private, max-age=300' : 'private, no-store',
                 ]);
             } catch (\Throwable $e) {
