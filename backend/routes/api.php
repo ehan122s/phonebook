@@ -63,15 +63,18 @@ Route::middleware('auth.api')->group(function () {
     Route::post('/reports/{reportId}/photos', [ReportPhotoController::class, 'store']);
     Route::delete('/report-photos/{id}', [ReportPhotoController::class, 'destroy']);
 
-    Route::get('/reports/{reportId}/files', [ReportFileController::class, 'index']);
-    Route::post('/reports/{reportId}/files', [ReportFileController::class, 'store']);
-    Route::get('/report-files/{id}/download', [ReportFileController::class, 'download']);
-    Route::delete('/report-files/{id}', [ReportFileController::class, 'destroy']);
+    Route::get('/reports/{reportId}/files', [ReportFileController::class, 'index'])->whereNumber('reportId');
+    Route::post('/reports/{reportId}/files', [ReportFileController::class, 'store'])->whereNumber('reportId');
+    Route::get('/report-files/{id}/download', [ReportFileController::class, 'download'])->whereNumber('id');
+    Route::delete('/report-files/{id}', [ReportFileController::class, 'destroy'])->whereNumber('id');
 });
 
-// Endpoint publik penyajian berkas foto lampiran laporan (untuk preview Flutter Image.network / browser)
-Route::get('/report-photos/{id}/file', [ReportPhotoController::class, 'file']);
-Route::get('/reports/{reportId}/photos/{photoId}/file', [ReportPhotoController::class, 'file']);
+// Penyajian foto lampiran laporan (wajib signature URL valid atau Bearer token pemilik/admin)
+Route::get('/report-photos/{id}/file', [ReportPhotoController::class, 'file'])
+    ->whereNumber('id')
+    ->name('report-photos.file');
+Route::get('/reports/{reportId}/photos/{photoId}/file', [ReportPhotoController::class, 'file'])
+    ->whereNumber(['reportId', 'photoId']);
 
 
 /*
@@ -81,26 +84,30 @@ Route::get('/reports/{reportId}/photos/{photoId}/file', [ReportPhotoController::
 */
 
 Route::get('/categories', [CategoryController::class, 'index']);
-Route::get('/categories/{id}', [CategoryController::class, 'show']);
+Route::get('/categories/{id}', [CategoryController::class, 'show'])->whereNumber('id');
 Route::middleware('auth.api')->group(function () {
     Route::post('/categories', [CategoryController::class, 'store']);
-    Route::put('/categories/{id}', [CategoryController::class, 'update']);
-    Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
+    Route::put('/categories/{id}', [CategoryController::class, 'update'])->whereNumber('id');
+    Route::delete('/categories/{id}', [CategoryController::class, 'destroy'])->whereNumber('id');
 });
 
 
 /*
 |--------------------------------------------------------------------------
-| Materials (Materi Edukasi - Terlihat oleh Semua User)
+| Materials (Materi Edukasi - Terlihat oleh Semua User Terautentikasi)
 |--------------------------------------------------------------------------
 */
 
-Route::get('/materials', [MaterialController::class, 'index']);
-Route::get('/materials/{id}', [MaterialController::class, 'show'])->whereNumber('id');
-Route::get('/materials/{id}/preview', [MaterialController::class, 'preview'])->whereNumber('id');
-Route::get('/materials/{id}/download', [MaterialController::class, 'download'])->whereNumber('id');
+Route::get('/materials/{id}/preview', [MaterialController::class, 'preview'])
+    ->whereNumber('id')
+    ->name('materials.preview');
+Route::get('/materials/{id}/download', [MaterialController::class, 'download'])
+    ->whereNumber('id')
+    ->name('materials.download');
 
 Route::middleware('auth.api')->group(function () {
+    Route::get('/materials', [MaterialController::class, 'index']);
+    Route::get('/materials/{id}', [MaterialController::class, 'show'])->whereNumber('id');
     Route::post('/materials', [MaterialController::class, 'store']);
     Route::post('/materials/{id}', [MaterialController::class, 'update'])->whereNumber('id');
     Route::put('/materials/{id}', [MaterialController::class, 'update'])->whereNumber('id');
@@ -114,14 +121,16 @@ Route::middleware('auth.api')->group(function () {
 */
 
 Route::middleware('auth.api')->group(function () {
-    Route::post('/whatsapp/send-reminder', [ScheduleController::class, 'directSend']);
+    Route::post('/whatsapp/send-reminder', [ScheduleController::class, 'directSend'])->middleware('throttle:10,1');
     Route::get('/schedules', [ScheduleController::class, 'index']);
-    Route::get('/schedules/{id}', [ScheduleController::class, 'show']);
+    Route::get('/schedules/{id}', [ScheduleController::class, 'show'])->whereNumber('id');
     Route::post('/schedules', [ScheduleController::class, 'store']);
-    Route::put('/schedules/{id}', [ScheduleController::class, 'update']);
-    Route::patch('/schedules/{id}', [ScheduleController::class, 'update']);
-    Route::delete('/schedules/{id}', [ScheduleController::class, 'destroy']);
-    Route::post('/schedules/{id}/send-whatsapp', [ScheduleController::class, 'sendWhatsapp']);
+    Route::put('/schedules/{id}', [ScheduleController::class, 'update'])->whereNumber('id');
+    Route::patch('/schedules/{id}', [ScheduleController::class, 'update'])->whereNumber('id');
+    Route::delete('/schedules/{id}', [ScheduleController::class, 'destroy'])->whereNumber('id');
+    Route::post('/schedules/{id}/send-whatsapp', [ScheduleController::class, 'sendWhatsapp'])
+        ->whereNumber('id')
+        ->middleware('throttle:10,1');
 });
 
 /*
@@ -134,10 +143,10 @@ Route::middleware('auth.api')->group(function () {
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::post('/notifications', [NotificationController::class, 'store']);
     Route::patch('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
-    Route::patch('/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
+    Route::patch('/notifications/{id}/read', [NotificationController::class, 'markAsRead'])->whereNumber('id');
     Route::delete('/notifications/clear-all', [NotificationController::class, 'destroyAll']);
     Route::delete('/notifications', [NotificationController::class, 'destroyAll']);
-    Route::delete('/notifications/{id}', [NotificationController::class, 'destroy']);
+    Route::delete('/notifications/{id}', [NotificationController::class, 'destroy'])->whereNumber('id');
 });
 
 /*
@@ -209,11 +218,8 @@ Route::middleware('auth.api')->group(function () {
 Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 Route::post('/email/verify-code', [AuthController::class, 'verifyEmailCode'])->middleware('throttle:10,1');
 Route::post('/email/resend-code', [AuthController::class, 'resendVerificationCode'])->middleware('throttle:6,1');
-Route::post('/login', [AuthController::class, 'login']);
-Route::post('/auth/google', [AuthController::class, 'googleAuth']);
-Route::post('/google-check', [AuthController::class, 'googleCheck']);
-Route::post('/google-register', [AuthController::class, 'googleRegister']);
-Route::post('/google-login', [AuthController::class, 'googleLogin']);
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+Route::post('/auth/google', [AuthController::class, 'googleAuth'])->middleware('throttle:10,1');
 
 Route::middleware('auth.api')->group(function () {
     Route::get('/user', [AuthController::class, 'user']);

@@ -33,7 +33,6 @@ class KategoriPage extends StatefulWidget {
 
 class _KategoriPageState extends State<KategoriPage> {
   static const String _userArchiveKey = 'phonebook_user_folder_archives_v1';
-  static const String _laporanDraftKey = 'phonebook_laporan_drafts_v1';
   static const Set<String> _legacyDummyArchiveIds = {
     'usr_arc_1',
     'usr_arc_2',
@@ -126,9 +125,23 @@ class _KategoriPageState extends State<KategoriPage> {
       }
     } catch (_) {}
 
+    final userId = (prefs.getString('user_id') ?? '').trim();
+    final userEmail = (prefs.getString('email') ?? '').trim().toLowerCase();
+    final accountKey = userEmail.isNotEmpty
+        ? userEmail
+        : (userId.isNotEmpty ? 'uid_$userId' : '');
+    final draftKey = accountKey.isNotEmpty
+        ? 'phonebook_laporan_drafts_v2_$accountKey'
+        : 'phonebook_laporan_drafts_v2_guest';
+    final scopedArchiveKey = accountKey.isNotEmpty
+        ? '${_userArchiveKey}_$accountKey'
+        : '${_userArchiveKey}_guest';
+
     // 2. Sinkronkan laporan asli dari SQLite / API Backend
     try {
-      final localReports = await OfflineDatabase.instance.getAllLocalReports();
+      final localReports = await OfflineDatabase.instance.getAllLocalReports(
+        accountKey: accountKey,
+      );
       for (final r in localReports) {
         final id = 'my_report_${r['server_id'] ?? r['id'] ?? r['title']}';
         if (!items.any((e) => e['id'] == id)) {
@@ -163,26 +176,26 @@ class _KategoriPageState extends State<KategoriPage> {
         if (!items.any((e) => e['id'] == id)) {
           items.insert(0, {
             'id': id,
-            'judul': (map['title'] ?? 'Laporan Kegiatan').toString(),
+            'judul': (map['judul'] ?? map['title'] ?? 'Laporan Kegiatan').toString(),
             'tipe': 'Laporan',
             'kategori': _normalizeCategory(
-              (map['category_name'] ?? map['category']?['name'] ?? 'Penyuluhan')
+              (map['jenis'] ?? map['category_name'] ?? map['category']?['name'] ?? 'Penyuluhan')
                   .toString(),
             ),
-            'lokasi': (map['location'] ?? '-').toString(),
-            'tanggal': (map['report_date'] ?? map['date'] ?? '-').toString(),
+            'lokasi': (map['lokasi'] ?? map['location'] ?? '-').toString(),
+            'tanggal': (map['tanggal'] ?? map['report_date'] ?? map['activity_date'] ?? map['date'] ?? '-').toString(),
             'waktu': '09:00',
             'status': (map['status'] ?? '').toString().toLowerCase() == 'draft'
                 ? 'Draft'
                 : 'Selesai',
-            'deskripsi': (map['description'] ?? '').toString(),
+            'deskripsi': (map['isi'] ?? map['description'] ?? '').toString(),
           });
         }
       }
     } catch (_) {}
 
-    // 3. Sinkronkan draft laporan dari SharedPreferences
-    final rawLaporan = prefs.getString(_laporanDraftKey);
+    // 3. Sinkronkan draft laporan dari SharedPreferences ter-scope akun aktif
+    final rawLaporan = prefs.getString(draftKey);
     if (rawLaporan != null && rawLaporan.isNotEmpty) {
       try {
         final List<dynamic> laporanList = jsonDecode(rawLaporan);
@@ -209,7 +222,7 @@ class _KategoriPageState extends State<KategoriPage> {
       } catch (_) {}
     }
 
-    await prefs.setString(_userArchiveKey, jsonEncode(items));
+    await prefs.setString(scopedArchiveKey, jsonEncode(items));
 
     if (!mounted) return;
     setState(() {

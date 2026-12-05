@@ -14,8 +14,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../constants/api_constants.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/laporan_service.dart';
+import '../../services/notification_service.dart';
 import '../admin/admin_page.dart';
+import '../dashboard/dashboard.dart';
 import '../home/home.dart';
+import '../profil/profil.dart';
 import 'register.dart';
 import 'verify_email_page.dart';
 
@@ -86,27 +89,18 @@ class _LoginPageState extends State<LoginPage> {
     }
     if (isRemember) {
       final savedEmail = prefs.getString('remember_email') ?? '';
-      final savedPassword = prefs.getString('remember_password') ?? '';
       if (mounted) {
         setState(() {
           rememberMe = true;
           emailController.text = savedEmail;
-          passwordController.text = savedPassword;
         });
       }
     }
   }
 
-  /// Mengecek apakah akun yang login adalah akun khusus Admin
+  /// Role Admin HANYA ditentukan dari respons resmi server.
   bool _isAdminAccount({required String email, required String role}) {
-    final lowerEmail = email.trim().toLowerCase();
-    final lowerRole = role.trim().toLowerCase();
-
-    return lowerRole == 'admin' ||
-        lowerEmail == 'admin@kehutanan.go.id' ||
-        lowerEmail == 'admin@phonebook.com' ||
-        lowerEmail == 'admin@gmail.com' ||
-        lowerEmail.startsWith('admin@');
+    return role.trim().toLowerCase() == 'admin';
   }
 
   Future<void> _clearPreviousSession(SharedPreferences prefs) =>
@@ -201,48 +195,16 @@ class _LoginPageState extends State<LoginPage> {
         await prefs.setString('avatar', userAvatar);
         await prefs.setString('profil_avatar', userAvatar);
 
-        // Simpan kredensial terverifikasi terakhir untuk mendukung mode offline akun asli
-        await prefs.setString('last_verified_email', userEmail.toLowerCase());
-        await prefs.setString('last_verified_password', inputPassword);
-
-        try {
-          const userKey = 'phonebook_admin_users_v1';
-          final rawUsers = prefs.getString(userKey);
-          List<dynamic> users = [];
-          if (rawUsers != null && rawUsers.isNotEmpty) {
-            users = jsonDecode(rawUsers);
-          }
-          final alreadyPresent = users.any(
-            (u) =>
-                (u['email'] ?? '').toString().toLowerCase() ==
-                userEmail.toLowerCase(),
-          );
-          if (!alreadyPresent) {
-            users.add({
-              'id': userId.isNotEmpty
-                  ? userId
-                  : 'USR-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-              'nip': userNip.isNotEmpty ? userNip : '-',
-              'name': userName,
-              'email': userEmail,
-              'whatsapp': userWhatsapp,
-              'wilayah':
-                  userWilayah.isNotEmpty ? userWilayah : 'CDK Wilayah Garut',
-              'role': isAdmin ? 'Administrator' : 'Penyuluh',
-              'status': 'Aktif',
-            });
-            await prefs.setString(userKey, jsonEncode(users));
-          }
-        } catch (_) {}
+        // Hapus sisa kredensial plaintext jika pernah tersimpan dari versi lama
+        await prefs.remove('last_verified_password');
+        await prefs.remove('remember_password');
 
         if (rememberMe) {
           await prefs.setBool('remember_me', true);
           await prefs.setString('remember_email', inputEmail);
-          await prefs.setString('remember_password', inputPassword);
         } else {
           await prefs.setBool('remember_me', false);
           await prefs.remove('remember_email');
-          await prefs.remove('remember_password');
         }
 
         if (!mounted) return;
@@ -280,36 +242,6 @@ class _LoginPageState extends State<LoginPage> {
         );
       }
     } catch (e) {
-      if (!mounted) return;
-
-      // Mode offline hanya untuk akun asli yang sebelumnya pernah login di perangkat ini
-      final prefs = await SharedPreferences.getInstance();
-      final lastVerifiedEmail =
-          (prefs.getString('last_verified_email') ?? '').toLowerCase();
-      final lastVerifiedPassword =
-          prefs.getString('last_verified_password') ?? '';
-
-      if (lastVerifiedEmail.isNotEmpty &&
-          inputEmail.toLowerCase() == lastVerifiedEmail &&
-          inputPassword == lastVerifiedPassword) {
-        final savedRole = prefs.getString('role') ?? 'user';
-        final isAdmin =
-            _isAdminAccount(email: inputEmail, role: savedRole);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Masuk menggunakan sesi tersimpan (Mode Offline).'),
-          ),
-        );
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (_) => isAdmin ? const AdminPage() : const HomePage(),
-          ),
-          (route) => false,
-        );
-        return;
-      }
-
       if (!mounted) return;
       final errorMsg = e is TimeoutException
           ? 'Server terlalu lama merespons. Silakan coba login kembali.'
@@ -755,6 +687,8 @@ class _LoginPageState extends State<LoginPage> {
 
 Future<void> clearAuthSessionKeys(SharedPreferences prefs) async {
   LaporanService.clearCache();
+  DashboardPage.clearStaticCache();
+  ProfilPage.clearStaticCache();
   const staleKeys = [
     'token',
     'user_id',
@@ -769,11 +703,21 @@ Future<void> clearAuthSessionKeys(SharedPreferences prefs) async {
     'avatar',
     'profil_nama',
     'profil_email',
+    'profil_email_nip',
     'profil_nip',
     'profil_jabatan',
     'profil_wilayah',
     'profil_whatsapp',
     'profil_avatar',
+    'last_sync_time',
+    'last_verified_email',
+    'last_verified_password',
+    'remember_password',
+    'phonebook_bug_reports_v1',
+    'phonebook_user_folder_archives_v1',
+    'phonebook_laporan_drafts_v1',
+    'phonebook_jadwal_items_v1',
+    'phonebook_triggered_reminders_v3',
   ];
   for (final key in staleKeys) {
     await prefs.remove(key);
@@ -792,6 +736,7 @@ Future<void> saveAuthenticatedUserSession(
   String? fallbackWhatsapp,
 }) async {
   await clearAuthSessionKeys(prefs);
+  await NotificationService.instance.resetForAccountSwitch();
 
   final userId = (userMap['id'] ?? '').toString().trim();
   final userEmail =

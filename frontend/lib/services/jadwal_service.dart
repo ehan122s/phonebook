@@ -796,6 +796,32 @@ class JadwalService {
       await _saveUserPreferenceForItem(items[index]);
       await saveLocalSchedules(items);
 
+      // Sinkronkan status selesai ke server jika online dan punya ID server
+      final serverId = int.tryParse(items[index]['id'].toString());
+      final prefs = await SharedPreferences.getInstance();
+      final token = (prefs.getString('token') ?? '').trim();
+      final online = await ConnectivityService.instance.isOnline();
+      if (online &&
+          serverId != null &&
+          token.isNotEmpty &&
+          !token.startsWith('offline_') &&
+          !token.startsWith('google_session_') &&
+          !token.startsWith('google_reg_')) {
+        try {
+          await http
+              .patch(
+                Uri.parse('$baseUrl/api/schedules/$serverId'),
+                headers: {
+                  'Accept': 'application/json',
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+                body: jsonEncode({'is_completed': newStatus}),
+              )
+              .timeout(const Duration(seconds: 8));
+        } catch (_) {}
+      }
+
       if (newStatus) {
         await NotificationService.instance.cancelReminderForScheduleId(
           id,

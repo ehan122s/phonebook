@@ -208,6 +208,13 @@ class ReportController extends Controller
         $reportType = $this->resolveReportType($validated, $request);
         $targetStatus = $validated['status'] ?? 'draft';
 
+        if (!$this->isAdmin($user) && in_array($targetStatus, ['diperiksa', 'disetujui', 'ditolak'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Administrator yang dapat menetapkan status verifikasi laporan.',
+            ], 403);
+        }
+
         if ($reportType === 'monitoring' && $targetStatus !== 'draft') {
             $request->validate([
                 'activity_name' => 'required|string|max:255',
@@ -368,6 +375,18 @@ class ReportController extends Controller
         $reportType = $validated['report_type']
             ?? ($report->report_type ?: $this->resolveReportType($validated, $request));
         $targetStatus = $validated['status'] ?? $report->status;
+
+        if (
+            !$this->isAdmin($user) &&
+            isset($validated['status']) &&
+            $validated['status'] !== $report->status &&
+            in_array($validated['status'], ['diperiksa', 'disetujui', 'ditolak'], true)
+        ) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Administrator yang dapat mengubah status verifikasi laporan.',
+            ], 403);
+        }
 
         $mergedForCalc = array_merge([
             'title' => $report->title,
@@ -594,6 +613,11 @@ class ReportController extends Controller
 
         $calc = $this->monitoringCalculator->calculate($targetVal, $actualVal);
 
+        $rawAchievementPct = $calc['achievement_percentage'];
+        $safeAchievementPct = $rawAchievementPct !== null
+            ? min(9999.99, max(0.0, (float) $rawAchievementPct))
+            : null;
+
         $monitoringFields = [
             'report_type' => 'monitoring',
             'activity_name' => $sourceData['activity_name'] ?? $basePayload['title'] ?? null,
@@ -608,7 +632,7 @@ class ReportController extends Controller
             'actual_unit' => $sourceData['actual_unit'] ?? ($sourceData['target_unit'] ?? null),
             'actual_notes' => $sourceData['actual_notes'] ?? null,
             'category_name' => $sourceData['category_name'] ?? null,
-            'achievement_percentage' => $calc['achievement_percentage'],
+            'achievement_percentage' => $safeAchievementPct,
             'remaining_target' => $calc['remaining_target'],
             'achievement_status' => $calc['achievement_status'],
             'field_facts' => $sourceData['field_facts'] ?? null,
@@ -619,10 +643,13 @@ class ReportController extends Controller
             'next_target_date' => !empty($sourceData['next_target_date']) ? $sourceData['next_target_date'] : null,
         ];
 
+        $existingMonitoringData = is_array($basePayload['monitoring_data'] ?? null)
+            ? $basePayload['monitoring_data']
+            : [];
         $incomingMonitoringData = isset($sourceData['monitoring_data']) && is_array($sourceData['monitoring_data'])
             ? $sourceData['monitoring_data']
             : [];
-        $normalizedMonitoringData = array_merge([
+        $authoritativeMetrics = [
             'report_type' => 'monitoring',
             'activity_name' => $monitoringFields['activity_name'],
             'monitoring_period' => $monitoringFields['monitoring_period'],
@@ -631,28 +658,21 @@ class ReportController extends Controller
             'target_unit' => $monitoringFields['target_unit'],
             'target_period' => $monitoringFields['target_period'],
             'actual_value' => $monitoringFields['actual_value'],
-            'target_name' => $sourceData['target_name'] ?? null,
-            'target_notes' => $sourceData['target_notes'] ?? null,
+            'target_name' => $sourceData['target_name'] ?? ($existingMonitoringData['target_name'] ?? null),
+            'target_notes' => $sourceData['target_notes'] ?? ($existingMonitoringData['target_notes'] ?? null),
             'actual_unit' => $sourceData['actual_unit'] ?? $monitoringFields['target_unit'],
-            'actual_notes' => $sourceData['actual_notes'] ?? null,
-            'category_name' => $sourceData['category_name'] ?? null,
-            'achievement_percentage' => $monitoringFields['achievement_percentage'],
+            'actual_notes' => $sourceData['actual_notes'] ?? ($existingMonitoringData['actual_notes'] ?? null),
+            'category_name' => $sourceData['category_name'] ?? ($existingMonitoringData['category_name'] ?? null),
+            'achievement_percentage' => $rawAchievementPct,
             'remaining_target' => $monitoringFields['remaining_target'],
             'achievement_status' => $monitoringFields['achievement_status'],
-        ], $incomingMonitoringData);
-        $monitoringFields['monitoring_data'] = $normalizedMonitoringData;
-
-        if (isset($sourceData['monitoring_data']) && is_array($sourceData['monitoring_data'])) {
-            $existingMonitoringData = is_array($basePayload['monitoring_data'] ?? null)
-                ? $basePayload['monitoring_data']
-                : ($isUpdate && $sourceData['monitoring_data'] ? $sourceData['monitoring_data'] : []);
-            $monitoringFields['monitoring_data'] = array_merge(
-                $existingMonitoringData,
-                $sourceData['monitoring_data']
-            );
-        } elseif ($isUpdate && isset($sourceData['monitoring_data']) && $sourceData['monitoring_data'] !== null) {
-            $monitoringFields['monitoring_data'] = $sourceData['monitoring_data'];
-        }
+        ];
+        // Data tambahan dari klien tetap disimpan, tetapi hasil kalkulasi server selalu menimpa agar tidak dapat dimanipulasi
+        $monitoringFields['monitoring_data'] = array_merge(
+            $existingMonitoringData,
+            $incomingMonitoringData,
+            $authoritativeMetrics
+        );
 
         $merged = array_merge($basePayload, $monitoringFields);
 

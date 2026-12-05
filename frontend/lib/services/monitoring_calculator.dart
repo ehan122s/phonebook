@@ -298,7 +298,7 @@ class MonitoringCalculator {
       '3. Target Direncanakan\n${calc.formattedTarget}',
       '4. Nama & Keterangan Target\n- Nama target: $targetName\n- Keterangan: $targetNotes',
       '5. Hasil Aktual\n${actualUnit.isNotEmpty ? '${actualNotes.isNotEmpty ? actualNotes : ''}${actualNotes.isNotEmpty ? '\n' : ''}' : ''}${MonitoringCalculator.formatNumber(calc.actualValue)}${actualUnit.isNotEmpty ? ' $actualUnit' : ''}\n- Keterangan hasil: $actualNotes',
-      '5. Perbandingan Target & Hasil\n${buildComparisonSummary(calc)}',
+      '5b. Perbandingan Target & Hasil\n${buildComparisonSummary(calc)}',
       '6. Persentase Capaian\n${calc.formattedPercentage} (${calc.status})',
       '7. Sisa Target\n${calc.formattedRemaining}',
       '8. Fakta & Kondisi Lapangan\n$fieldFacts',

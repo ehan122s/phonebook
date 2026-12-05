@@ -230,16 +230,19 @@ class AuthController extends Controller
             ], 404);
         }
 
-        if ($user->email_verified_at !== null && strtolower((string) $user->status) !== 'menunggu verifikasi') {
-            $token = $user->createToken('phonebook-token')->plainTextToken;
+        if (isset($user->status) && in_array(strtolower((string) $user->status), ['nonaktif', 'inactive'], true)) {
             return response()->json([
-                'success' => true,
-                'message' => 'Email sudah terverifikasi sebelumnya.',
-                'data' => [
-                    'user' => $user,
-                    'token' => $token,
-                ],
-            ]);
+                'success' => false,
+                'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
+            ], 403);
+        }
+
+        if ($user->email_verified_at !== null && strtolower((string) $user->status) !== 'menunggu verifikasi') {
+            return response()->json([
+                'success' => false,
+                'already_verified' => true,
+                'message' => 'Email sudah terverifikasi sebelumnya. Silakan login menggunakan email dan kata sandi Anda.',
+            ], 409);
         }
 
         $record = DB::table('email_verification_codes')
@@ -516,11 +519,6 @@ class AuthController extends Controller
         // 7. Evaluasi hak akses dan status pengguna di database Phonebook
         $user = User::where('email', $email)->first();
 
-        $isAdminEmail = str_starts_with($email, 'admin@') ||
-            $email === 'admin@kehutanan.go.id' ||
-            $email === 'admin@phonebook.com' ||
-            $email === 'admin@gmail.com';
-
         if ($user) {
             // Cek status akun
             if (isset($user->status) && strtolower($user->status) === 'nonaktif') {
@@ -537,9 +535,6 @@ class AuthController extends Controller
             }
             if (empty($user->avatar) && !empty($avatar)) {
                 $updates['avatar'] = $avatar;
-            }
-            if ($isAdminEmail && $user->role !== 'admin') {
-                $updates['role'] = 'admin';
             }
             if (!empty($validated['nip']) && empty($user->nip)) {
                 $updates['nip'] = trim($validated['nip']);
@@ -571,13 +566,12 @@ class AuthController extends Controller
             ]);
         }
 
-        // 8. Registrasi otomatis untuk pengguna baru yang memiliki email Google terverifikasi
-        $newUserRole = $isAdminEmail ? 'admin' : 'user';
+        // 8. Registrasi otomatis untuk pengguna baru yang memiliki email Google terverifikasi (selalu role 'user')
         $userData = [
             'name' => $name,
             'email' => $email,
             'password' => Hash::make(Str::random(32)),
-            'role' => $newUserRole,
+            'role' => 'user',
             'status' => 'Aktif',
             'google_id' => $googleId,
             'avatar' => $avatar,
@@ -601,181 +595,13 @@ class AuthController extends Controller
         ], 201);
     }
 
-    public function googleCheck(Request $request)
-    {
-        $validated = $request->validate([
-            'email' => 'required|email|max:255',
-        ]);
-
-        $email = strtolower(trim($validated['email']));
-        $user = User::where('email', $email)->first();
-
-        if ($user) {
-            if (isset($user->status) && strtolower((string) $user->status) === 'nonaktif') {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
-                ], 403);
-            }
-
-            $isAdminEmail = str_starts_with($email, 'admin@') ||
-                $email === 'admin@kehutanan.go.id' ||
-                $email === 'admin@phonebook.com' ||
-                $email === 'admin@gmail.com';
-
-            if ($isAdminEmail && ($user->role !== 'admin')) {
-                $user->role = 'admin';
-                $user->save();
-            }
-
-            $token = $user->createToken('phonebook-token')->plainTextToken;
-
-            return response()->json([
-                'success' => true,
-                'is_registered' => true,
-                'message' => 'Akun Google telah terdaftar',
-                'data' => [
-                    'user' => $user,
-                    'token' => $token,
-                ],
-            ]);
-        }
-
-        return response()->json([
-            'success' => true,
-            'is_registered' => false,
-            'message' => 'Akun Google belum terdaftar di sistem. Silakan lengkapi profil.',
-            'data' => null,
-        ]);
-    }
-
-    public function googleRegister(Request $request)
-    {
-        $validated = $request->validate([
-            'email' => 'required|email|max:255',
-            'name' => 'required|string|max:255',
-            'nip' => 'nullable|string|max:50',
-            'jabatan' => 'nullable|string|max:100',
-            'wilayah' => 'nullable|string|max:150',
-            'whatsapp_number' => 'nullable|string|max:25',
-            'google_id' => 'nullable|string|max:255',
-            'avatar' => 'nullable|string|max:1000',
-        ]);
-
-        $email = strtolower(trim($validated['email']));
-        $name = trim($validated['name']);
-
-        $isAdminEmail = str_starts_with($email, 'admin@') ||
-            $email === 'admin@kehutanan.go.id' ||
-            $email === 'admin@phonebook.com' ||
-            $email === 'admin@gmail.com';
-
-        $user = User::where('email', $email)->first();
-
-        $userData = [
-            'name' => $name,
-            'email' => $email,
-            'role' => $isAdminEmail ? 'admin' : 'user',
-        ];
-
-        if (isset($validated['nip'])) $userData['nip'] = $validated['nip'];
-        if (isset($validated['jabatan'])) $userData['jabatan'] = $validated['jabatan'];
-        if (isset($validated['wilayah'])) $userData['wilayah'] = $validated['wilayah'];
-        if (isset($validated['whatsapp_number'])) $userData['whatsapp_number'] = $validated['whatsapp_number'];
-        if (isset($validated['google_id'])) $userData['google_id'] = $validated['google_id'];
-        if (isset($validated['avatar'])) $userData['avatar'] = $validated['avatar'];
-
-        if (!$user) {
-            $userData['password'] = Hash::make(\Illuminate\Support\Str::random(32));
-            $user = User::create($userData);
-        } else {
-            if (isset($user->status) && strtolower((string) $user->status) === 'nonaktif') {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
-                ], 403);
-            }
-            $user->update($userData);
-        }
-
-        $token = $user->createToken('phonebook-token')->plainTextToken;
-
-        return response()->json([
-            'success' => true,
-            'is_registered' => true,
-            'message' => 'Pendaftaran akun Google berhasil',
-            'data' => [
-                'user' => $user,
-                'token' => $token,
-            ],
-        ], 201);
-    }
-
-    public function googleLogin(Request $request)
-    {
-        $validated = $request->validate([
-            'email' => 'required|email|max:255',
-            'name' => 'required|string|max:255',
-            'google_id' => 'nullable|string|max:255',
-            'avatar' => 'nullable|string|max:1000',
-            'force_create' => 'nullable|boolean',
-        ]);
-
-        $email = strtolower(trim($validated['email']));
-        $name = trim($validated['name']);
-
-        $user = User::where('email', $email)->first();
-
-        $isAdminEmail = str_starts_with($email, 'admin@') ||
-            $email === 'admin@kehutanan.go.id' ||
-            $email === 'admin@phonebook.com' ||
-            $email === 'admin@gmail.com';
-
-        if (!$user) {
-            if ($request->boolean('force_create')) {
-                $user = User::create([
-                    'name' => $name,
-                    'email' => $email,
-                    'password' => Hash::make(\Illuminate\Support\Str::random(32)),
-                    'role' => $isAdminEmail ? 'admin' : 'user',
-                ]);
-            } else {
-                return response()->json([
-                    'success' => true,
-                    'is_registered' => false,
-                    'message' => 'Akun belum terdaftar. Silakan lengkapi profil terlebih dahulu.',
-                    'data' => null,
-                ]);
-            }
-        } else {
-            if (isset($user->status) && strtolower((string) $user->status) === 'nonaktif') {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
-                ], 403);
-            }
-            if ($isAdminEmail && ($user->role !== 'admin')) {
-                $user->role = 'admin';
-                $user->save();
-            }
-        }
-
-        $token = $user->createToken('phonebook-token')->plainTextToken;
-
-        return response()->json([
-            'success' => true,
-            'is_registered' => true,
-            'message' => 'Login Google berhasil',
-            'data' => [
-                'user' => $user,
-                'token' => $token,
-            ],
-        ]);
-    }
-
     public function logout(Request $request)
     {
-        $request->user()->currentAccessToken()->delete();
+        $user = $request->user();
+        $token = $user?->currentAccessToken();
+        if ($token && method_exists($token, 'delete')) {
+            $token->delete();
+        }
 
         return response()->json([
             'success' => true,
@@ -839,6 +665,13 @@ class AuthController extends Controller
 
         $user->password = Hash::make($validated['new_password']);
         $user->save();
+
+        // Cabut token lain agar sesi lama di perangkat lain tidak dapat digunakan lagi
+        $currentToken = $user->currentAccessToken();
+        $currentTokenId = ($currentToken && method_exists($currentToken, 'getKey')) ? $currentToken->getKey() : null;
+        $user->tokens()
+            ->when($currentTokenId !== null, fn ($q) => $q->where('id', '!=', $currentTokenId))
+            ->delete();
 
         return response()->json([
             'success' => true,

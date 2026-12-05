@@ -115,11 +115,15 @@ class LogoutButton extends StatelessWidget {
     final token = prefs.getString('token');
 
     // Panggil endpoint logout backend secara asynchronous dengan timeout singkat
-    if (token != null && token.isNotEmpty) {
+    if (token != null &&
+        token.isNotEmpty &&
+        !token.startsWith('offline_') &&
+        !token.startsWith('google_session_') &&
+        !token.startsWith('google_reg_')) {
       try {
         await http
             .post(
-              Uri.parse('${ApiConstants.baseUrl}/logout'),
+              Uri.parse('${ApiConstants.baseUrl}/api/logout'),
               headers: {
                 'Accept': 'application/json',
                 'Authorization': 'Bearer $token',
@@ -136,19 +140,11 @@ class LogoutButton extends StatelessWidget {
       await GoogleAuthService.signOut();
     } catch (_) {}
 
-    // Bersihkan kredensial sesi login tanpa menghapus pengaturan tema/preferensi perangkat
-    await prefs.remove('token');
-    await prefs.remove('user_id');
-    await prefs.remove('name');
-    await prefs.remove('email');
-    await prefs.remove('role');
-    await prefs.remove('whatsapp_number');
-
-    // Bersihkan seluruh cache in-memory dan isolasi data jadwal antar-akun
+    // Bersihkan seluruh kredensial & cache sesi lintas-akun
     DashboardPage.clearStaticCache();
     LaporanService.clearCache();
-    await NotificationService.instance.rescheduleAllFromList([]);
-    await prefs.remove('phonebook_jadwal_items_v1'); // Hapus legacy global cache yang tercampur
+    await clearAuthSessionKeys(prefs);
+    await NotificationService.instance.resetForAccountSwitch();
 
     onLoggedOut?.call();
 

@@ -62,13 +62,9 @@ class GoogleAuthService {
     }
   }
 
-  /// Cek apakah email memiliki hak akses administrator
-  static bool isAdminAccount(String email) {
-    final lower = email.trim().toLowerCase();
-    return lower == 'admin@kehutanan.go.id' ||
-        lower == 'admin@phonebook.com' ||
-        lower == 'admin@gmail.com' ||
-        lower.startsWith('admin@');
+  /// Role Admin HANYA boleh ditentukan oleh server, tidak pernah dari heuristik email di klien.
+  static bool isAdminRole(String? role) {
+    return (role ?? '').trim().toLowerCase() == 'admin';
   }
 
   /// Deteksi apakah platform saat ini adalah desktop (Linux/Windows/macOS)
@@ -140,6 +136,9 @@ class GoogleAuthService {
       await supa.Supabase.instance.client.auth.signInWithOAuth(
         supa.OAuthProvider.google,
         redirectTo: kIsWeb ? null : ApiConstants.supabaseRedirectUrl,
+        authScreenLaunchMode: kIsWeb
+            ? supa.LaunchMode.platformDefault
+            : supa.LaunchMode.inAppBrowserView,
       );
 
       final session = await completer.future.timeout(
@@ -174,7 +173,8 @@ class GoogleAuthService {
         .toString()
         .trim();
     String avatar = (meta['avatar_url'] ?? meta['picture'] ?? '').toString().trim();
-    String role = isAdminAccount(email) ? 'admin' : 'user';
+    String userId = '';
+    String role = 'user';
     String nip = '';
     String jabatan = '';
     String wilayah = '';
@@ -197,6 +197,7 @@ class GoogleAuthService {
             ? body['data'] as Map<String, dynamic>
             : (body is Map<String, dynamic> ? body : <String, dynamic>{});
 
+        userId = (data['id'] ?? '').toString();
         name = (data['name'] ?? name).toString();
         role = (data['role'] ?? role).toString();
         nip = (data['nip'] ?? '').toString();
@@ -226,6 +227,7 @@ class GoogleAuthService {
     await _persistSession(
       prefs: prefs,
       token: jwt,
+      userId: userId,
       name: name,
       email: email,
       role: role,
@@ -237,7 +239,7 @@ class GoogleAuthService {
     );
     await prefs.setString('login_method', 'supabase_google');
 
-    final isAdmin = isAdminAccount(email) || role.toLowerCase() == 'admin';
+    final isAdmin = isAdminRole(role);
     if (!context.mounted) return true;
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -505,25 +507,36 @@ class GoogleAuthService {
 
 
 
-  /// Memeriksa status akun Google pengguna di backend:
-  /// - Jika sudah terdaftar -> Langsung masuk Dashboard
-  /// - Jika belum terdaftar -> Otomatis registrasi dan langsung masuk Dashboard
+  /// Memeriksa status akun Google pengguna di backend melalui verifikasi kriptografis ID Token (/api/auth/google).
   static Future<void> _handleGoogleProfileSelected(
     BuildContext context,
     Map<String, dynamic> googleProfile,
   ) async {
     final email = (googleProfile['email'] ?? '').toString().trim().toLowerCase();
     final name = (googleProfile['name'] ?? email.split('@').first).toString().trim();
-    final googleId = (googleProfile['google_id'] ?? '').toString();
     final avatar = (googleProfile['avatar'] ?? '').toString();
-    final idToken = (googleProfile['id_token'] ?? '').toString();
+    final idToken = (googleProfile['id_token'] ?? '').toString().trim();
 
-    // Dialog loading aman dengan referensi BuildContext internal dialog
+    if (idToken.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Token verifikasi Google tidak tersedia. Login Google dibatalkan demi keamanan.',
+            ),
+            backgroundColor: Color(0xFFC62828),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
     BuildContext? dialogCtx;
     if (context.mounted) {
       showDialog<void>(
         context: context,
-        barrierDismissible: true,
+        barrierDismissible: false,
         builder: (dCtx) {
           dialogCtx = dCtx;
           return Dialog(
@@ -549,7 +562,7 @@ class GoogleAuthService {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Menghubungkan Akun...',
+                          'Memverifikasi Akun Google...',
                           style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600,
@@ -584,150 +597,58 @@ class GoogleAuthService {
     }
 
     try {
-      bool isRegistered = false;
-      Map<String, dynamic>? userRecord;
-      String? token;
-      String userRole = isAdminAccount(email) ? 'admin' : 'user';
+      final authResponse = await http
+          .post(
+            Uri.parse('$baseUrl/api/auth/google'),
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'id_token': idToken,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
 
-      // 1. Verifikasi ID Token langsung ke backend Laravel (/api/auth/google)
-      if (idToken.isNotEmpty) {
-        try {
-          final authResponse = await http
-              .post(
-                Uri.parse('$baseUrl/api/auth/google'),
-                headers: {
-                  'Accept': 'application/json',
-                  'Content-Type': 'application/json',
-                },
-                body: jsonEncode({
-                  'id_token': idToken,
-                }),
-              )
-              .timeout(const Duration(seconds: 8));
-
-          final authBody = jsonDecode(authResponse.body);
-          if (authResponse.statusCode == 200 || authResponse.statusCode == 201) {
-            if (authBody['success'] == true && authBody['data'] != null) {
-              isRegistered = true;
-              userRecord = authBody['data']['user'] as Map<String, dynamic>?;
-              token = authBody['data']['token'];
-              if (userRecord != null && userRecord['role'] != null) {
-                userRole = userRecord['role'].toString();
-              }
-            }
-          } else if (authResponse.statusCode == 401 || authResponse.statusCode == 403) {
-            safelyCloseDialog();
-            final msg = authBody['message'] ?? 'Otentikasi Google tidak diizinkan.';
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(msg),
-                  backgroundColor: const Color(0xFFC62828),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            }
-            return;
-          }
-        } catch (e) {
-          debugPrint('Backend /api/auth/google error: $e');
+      final authBody = jsonDecode(authResponse.body);
+      if ((authResponse.statusCode != 200 && authResponse.statusCode != 201) ||
+          authBody['success'] != true ||
+          authBody['data'] == null ||
+          (authBody['data']['token'] ?? '').toString().trim().isEmpty) {
+        safelyCloseDialog();
+        final msg = (authBody is Map ? authBody['message'] : null)?.toString() ??
+            'Otentikasi Google ditolak oleh server.';
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(msg),
+              backgroundColor: const Color(0xFFC62828),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
         }
+        return;
       }
 
-      // 2. Fallback cek endpoint /api/google-check jika idToken kosong atau jaringan offline
-      if (!isRegistered) {
-        try {
-          final response = await http
-              .post(
-                Uri.parse('$baseUrl/api/google-check'),
-                headers: {
-                  'Accept': 'application/json',
-                  'Content-Type': 'application/json',
-                },
-                body: jsonEncode({'email': email}),
-              )
-              .timeout(const Duration(milliseconds: 3000));
-
-          if (response.statusCode == 200) {
-            final data = jsonDecode(response.body);
-            if (data['success'] == true && data['is_registered'] == true) {
-              isRegistered = true;
-              userRecord = data['data']?['user'] as Map<String, dynamic>?;
-              token = data['data']?['token'];
-            }
-          }
-        } catch (e) {
-          debugPrint('Backend google-check: $e');
-        }
-      }
-
-      // 3. Cek cache lokal SharedPreferences
-      final prefs = await SharedPreferences.getInstance();
-      if (!isRegistered) {
-        final cachedEmail = (prefs.getString('email') ?? '').trim().toLowerCase();
-        final rawUsers = prefs.getString('phonebook_admin_users_v1');
-        if (cachedEmail.isNotEmpty && cachedEmail == email) {
-          isRegistered = true;
-        } else if (rawUsers != null && rawUsers.contains(email)) {
-          isRegistered = true;
-        } else if (isAdminAccount(email)) {
-          isRegistered = true;
-        }
-      }
-
-      // 4. Jika belum terdaftar di fallback, coba registrasi ke backend
-      if (!isRegistered) {
-        try {
-          final regResponse = await http
-              .post(
-                Uri.parse('$baseUrl/api/google-register'),
-                headers: {
-                  'Accept': 'application/json',
-                  'Content-Type': 'application/json',
-                },
-                body: jsonEncode({
-                  'email': email,
-                  'name': name,
-                  'nip': '',
-                  'jabatan': 'Penyuluh Kehutanan',
-                  'wilayah': 'CDK Wilayah Garut',
-                  'whatsapp_number': '',
-                  'google_id': googleId,
-                  'avatar': avatar,
-                }),
-              )
-              .timeout(const Duration(milliseconds: 3000));
-
-          if (regResponse.statusCode == 200 || regResponse.statusCode == 201) {
-            final resData = jsonDecode(regResponse.body);
-            if (resData['success'] == true) {
-              token = resData['data']?['token'];
-              final u = resData['data']?['user'];
-              if (u != null && u['role'] != null) {
-                userRole = u['role'].toString();
-              }
-            }
-          }
-        } catch (e) {
-          debugPrint('Backend google-register: $e');
-        }
-      }
-
-      // 4. Sesi lokal selalu tersedia
-      token ??= 'google_session_${DateTime.now().millisecondsSinceEpoch}';
-
+      final userRecord = authBody['data']['user'] as Map<String, dynamic>?;
+      final token = authBody['data']['token'].toString();
+      final userRole = (userRecord?['role'] ?? 'user').toString();
+      final resolvedUserId = (userRecord?['id'] ?? '').toString();
       final resolvedName = (userRecord?['name'] ?? name).toString();
+      final resolvedEmail = (userRecord?['email'] ?? email).toString().trim().toLowerCase();
       final resolvedNip = (userRecord?['nip'] ?? '').toString();
       final resolvedJabatan = (userRecord?['jabatan'] ?? 'Penyuluh Kehutanan').toString();
       final resolvedWilayah = (userRecord?['wilayah'] ?? 'CDK Wilayah Garut').toString();
       final resolvedWa = (userRecord?['whatsapp_number'] ?? '').toString();
       final resolvedAvatar = (userRecord?['avatar'] ?? avatar).toString();
 
+      final prefs = await SharedPreferences.getInstance();
       await _persistSession(
         prefs: prefs,
         token: token,
+        userId: resolvedUserId,
         name: resolvedName,
-        email: email,
+        email: resolvedEmail,
         role: userRole,
         nip: resolvedNip,
         jabatan: resolvedJabatan,
@@ -736,34 +657,9 @@ class GoogleAuthService {
         avatar: resolvedAvatar,
       );
 
-      // Sinkronkan ke daftar folder user admin di SharedPreferences
-      try {
-        const userKey = 'phonebook_admin_users_v1';
-        final rawUsers = prefs.getString(userKey);
-        List<dynamic> users = [];
-        if (rawUsers != null && rawUsers.isNotEmpty) {
-          users = jsonDecode(rawUsers);
-        }
-        final alreadyPresent = users.any(
-          (u) => (u['email'] ?? '').toString().toLowerCase() == email,
-        );
-        if (!alreadyPresent) {
-          users.add({
-            'id': 'USR-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-            'nip': resolvedNip.isNotEmpty ? resolvedNip : '-',
-            'name': resolvedName,
-            'email': email,
-            'wilayah': resolvedWilayah,
-            'role': userRole == 'admin' ? 'Administrator' : resolvedJabatan,
-          });
-          await prefs.setString(userKey, jsonEncode(users));
-        }
-      } catch (_) {}
-
-      // Tutup dialog loading
       safelyCloseDialog();
 
-      final bool isAdmin = isAdminAccount(email) || userRole == 'admin';
+      final bool isAdmin = isAdminRole(userRole);
 
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -784,17 +680,11 @@ class GoogleAuthService {
       safelyCloseDialog();
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Login offline/lokal berhasil untuk $name'),
-            backgroundColor: const Color(0xFF2E7D32),
+          const SnackBar(
+            content: Text('Gagal memverifikasi akun Google ke server. Periksa koneksi internet Anda.'),
+            backgroundColor: Color(0xFFC62828),
+            behavior: SnackBarBehavior.floating,
           ),
-        );
-        final bool isAdmin = isAdminAccount(email);
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (_) => isAdmin ? const AdminPage() : const HomePage(),
-          ),
-          (route) => false,
         );
       }
     }
@@ -811,148 +701,111 @@ class GoogleAuthService {
     final jabatan = (data['jabatan'] ?? '').toString().trim();
     final wilayah = (data['wilayah'] ?? '').toString().trim();
     final wa = (data['whatsapp_number'] ?? '').toString().trim();
-    final googleId = (data['google_id'] ?? '').toString();
     final avatar = (data['avatar'] ?? '').toString();
-    final idToken = (data['id_token'] ?? '').toString();
+    final idToken = (data['id_token'] ?? '').toString().trim();
 
-    String? token;
-    String userRole = isAdminAccount(email) ? 'admin' : 'user';
-
-    // 1. Coba daftarkan via Google ID Token resmi
-    if (idToken.isNotEmpty) {
-      try {
-        final response = await http
-            .post(
-              Uri.parse('$baseUrl/api/auth/google'),
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-              },
-              body: jsonEncode({
-                'id_token': idToken,
-                'nip': nip,
-                'jabatan': jabatan,
-                'wilayah': wilayah,
-                'whatsapp_number': wa,
-              }),
-            )
-            .timeout(const Duration(seconds: 8));
-
-        if (response.statusCode == 200 || response.statusCode == 201) {
-          final resData = jsonDecode(response.body);
-          if (resData['success'] == true) {
-            token = resData['data']?['token'];
-            final user = resData['data']?['user'];
-            if (user != null && user['role'] != null) {
-              userRole = user['role'].toString();
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('registerAndEnterDashboard /api/auth/google error: $e');
+    if (idToken.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Token Google tidak valid. Silakan ulangi login Google.'),
+            backgroundColor: Color(0xFFC62828),
+          ),
+        );
       }
+      return;
     }
 
-    // 2. Fallback jika ID token kosong
-    if (token == null) {
-      try {
-        final response = await http
-            .post(
-              Uri.parse('$baseUrl/api/google-register'),
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-              },
-              body: jsonEncode({
-                'email': email,
-                'name': name,
-                'nip': nip,
-                'jabatan': jabatan,
-                'wilayah': wilayah,
-                'whatsapp_number': wa,
-                'google_id': googleId,
-                'avatar': avatar,
-              }),
-            )
-            .timeout(const Duration(seconds: 4));
-
-        if (response.statusCode == 200 || response.statusCode == 201) {
-          final resData = jsonDecode(response.body);
-          if (resData['success'] == true) {
-            token = resData['data']?['token'];
-            final user = resData['data']?['user'];
-            if (user != null && user['role'] != null) {
-              userRole = user['role'].toString();
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('Backend google-register error/timeout: $e');
-      }
-    }
-
-    token ??= 'google_reg_${DateTime.now().millisecondsSinceEpoch}';
-
-    final prefs = await SharedPreferences.getInstance();
-    await _persistSession(
-      prefs: prefs,
-      token: token,
-      name: name,
-      email: email,
-      role: userRole,
-      nip: nip,
-      jabatan: jabatan,
-      wilayah: wilayah,
-      whatsapp: wa,
-      avatar: avatar,
-    );
-
-    // Sinkronkan ke daftar folder user admin di SharedPreferences
     try {
-      const userKey = 'phonebook_admin_users_v1';
-      final rawUsers = prefs.getString(userKey);
-      List<dynamic> users = [];
-      if (rawUsers != null && rawUsers.isNotEmpty) {
-        users = jsonDecode(rawUsers);
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/api/auth/google'),
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'id_token': idToken,
+              'nip': nip,
+              'jabatan': jabatan,
+              'wilayah': wilayah,
+              'whatsapp_number': wa,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      final resData = jsonDecode(response.body);
+      if ((response.statusCode != 200 && response.statusCode != 201) ||
+          resData['success'] != true ||
+          resData['data'] == null ||
+          (resData['data']['token'] ?? '').toString().trim().isEmpty) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                (resData is Map ? resData['message'] : null)?.toString() ??
+                    'Pendaftaran Google gagal diverifikasi.',
+              ),
+              backgroundColor: const Color(0xFFC62828),
+            ),
+          );
+        }
+        return;
       }
-      final alreadyPresent = users.any(
-        (u) => (u['email'] ?? '').toString().toLowerCase() == email,
+
+      final token = resData['data']['token'].toString();
+      final user = resData['data']['user'] as Map<String, dynamic>?;
+      final userRole = (user?['role'] ?? 'user').toString();
+      final userId = (user?['id'] ?? '').toString();
+
+      final prefs = await SharedPreferences.getInstance();
+      await _persistSession(
+        prefs: prefs,
+        token: token,
+        userId: userId,
+        name: (user?['name'] ?? name).toString(),
+        email: (user?['email'] ?? email).toString().trim().toLowerCase(),
+        role: userRole,
+        nip: (user?['nip'] ?? nip).toString(),
+        jabatan: (user?['jabatan'] ?? jabatan).toString(),
+        wilayah: (user?['wilayah'] ?? wilayah).toString(),
+        whatsapp: (user?['whatsapp_number'] ?? wa).toString(),
+        avatar: (user?['avatar'] ?? avatar).toString(),
       );
-      if (!alreadyPresent) {
-        users.add({
-          'id': 'USR-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-          'nip': nip.isNotEmpty ? nip : '-',
-          'name': name,
-          'email': email,
-          'wilayah': wilayah.isNotEmpty ? wilayah : 'CDK Wilayah Garut',
-          'role': userRole == 'admin' ? 'Administrator' : (jabatan.isNotEmpty ? jabatan : 'Penyuluh'),
-        });
-        await prefs.setString(userKey, jsonEncode(users));
+
+      final bool isAdmin = isAdminRole(userRole);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Pendaftaran berhasil! Selamat datang, $name.'),
+          backgroundColor: const Color(0xFF2E7D32),
+        ),
+      );
+
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => isAdmin ? const AdminPage() : const HomePage(),
+        ),
+        (route) => false,
+      );
+    } catch (e) {
+      debugPrint('registerAndEnterDashboard /api/auth/google error: $e');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Gagal mendaftarkan akun Google ke server.'),
+            backgroundColor: Color(0xFFC62828),
+          ),
+        );
       }
-    } catch (_) {}
-
-    final bool isAdmin = isAdminAccount(email) || userRole == 'admin';
-
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Pendaftaran berhasil! Selamat datang, $name.'),
-        backgroundColor: const Color(0xFF2E7D32),
-      ),
-    );
-
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: (_) => isAdmin ? const AdminPage() : const HomePage(),
-      ),
-      (route) => false,
-    );
+    }
   }
 
   /// Menyimpan sesi autentikasi dan profil pengguna ke SharedPreferences (Auto-Login aktif)
   static Future<void> _persistSession({
     required SharedPreferences prefs,
     required String token,
+    String userId = '',
     required String name,
     required String email,
     required String role,
@@ -962,7 +815,7 @@ class GoogleAuthService {
     String whatsapp = '',
     String avatar = '',
   }) async {
-    final isAdmin = isAdminAccount(email) || role.toLowerCase() == 'admin';
+    final isAdmin = isAdminRole(role);
     final resolvedRole = isAdmin ? 'admin' : 'user';
 
     final emailNip = nip.isNotEmpty ? '$nip • $email' : email;
@@ -971,6 +824,9 @@ class GoogleAuthService {
         : (jabatan.isNotEmpty ? jabatan : wilayah);
 
     await prefs.setString('token', token);
+    if (userId.isNotEmpty) {
+      await prefs.setString('user_id', userId);
+    }
     LaporanService.clearCache();
     await prefs.setString('name', name);
     await prefs.setString('email', email);
@@ -979,15 +835,18 @@ class GoogleAuthService {
     await prefs.setBool('remember_me', true);
 
     await prefs.setString('profil_nama', name);
+    await prefs.setString('profil_email', email);
     await prefs.setString('profil_nip', nip);
     await prefs.setString('profil_jabatan', jabatan);
     await prefs.setString('profil_wilayah', wilayahJabatan);
     await prefs.setString('profil_email_nip', emailNip);
 
     if (whatsapp.isNotEmpty) {
+      await prefs.setString('whatsapp_number', whatsapp);
       await prefs.setString('profil_whatsapp', whatsapp);
     }
     if (avatar.isNotEmpty) {
+      await prefs.setString('avatar', avatar);
       await prefs.setString('profil_avatar', avatar);
     }
   }

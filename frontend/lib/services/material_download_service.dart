@@ -234,8 +234,18 @@ class MaterialDownloadService {
         }
       }
 
-      // 4. Fallback dokumen resmi berformat standar (untuk materi seeded/offline)
-      //    Memastikan file dapat dibuka di Adobe Acrobat, Word, WPS, dsb. tanpa corrupt.
+      // 4. Jika materi berasal dari server (ID numerik), laporkan kegagalan unduh asli tanpa membuat file sintetis palsu
+      final rawId = (material['id'] ?? '').toString().trim();
+      final isServerMaterial = rawId.isNotEmpty && !rawId.startsWith('MAT-') && int.tryParse(rawId) != null;
+      if (isServerMaterial) {
+        return DownloadResult(
+          success: false,
+          fileName: safeFileName,
+          message: 'Gagal mengunduh file asli materi dari server. Periksa koneksi internet atau coba lagi.',
+        );
+      }
+
+      // Fallback ringkasan dokumen standar khusus materi lokal/offline
       final Uint8List documentBytes = _generateStandardDocumentBytes(
         material,
         safeFileName,

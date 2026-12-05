@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\SupabaseOrSanctumAuth;
 use App\Models\Report;
 use App\Models\ReportPhoto;
 use App\Services\ReportPhotoService;
@@ -76,22 +77,39 @@ class ReportPhotoController extends Controller
 
     /**
      * Menyajikan berkas foto laporan ke frontend / preview.
-     * Foto ImageKit langsung diarahkan ke URL ImageKit; foto lama tetap dilayani via fallback.
+     * Wajib menyertakan signed URL yang sah atau Bearer token pemilik/admin.
      */
-    public function file($id, $photoId = null)
+    public function file(Request $request, $id, $photoId = null)
     {
+        $hasValidSignature = $request->hasValidSignature();
+        $user = $hasValidSignature ? null : SupabaseOrSanctumAuth::resolveUserFromRequest($request);
+
+        if (!$hasValidSignature && !$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses foto memerlukan autentikasi atau tautan bertanda tangan.',
+            ], 401);
+        }
+
         $targetPhotoId = $photoId ?? $id;
         $photo = ReportPhoto::find($targetPhotoId);
 
-        if (!$photo && $photoId !== null) {
-            $photo = ReportPhoto::where('report_id', $id)->first();
-        }
-
-        if (!$photo) {
+        if (!$photo || ($photoId !== null && (int) $photo->report_id !== (int) $id)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Foto tidak ditemukan',
             ], 404);
+        }
+
+        if (!$hasValidSignature && $user) {
+            $isAdmin = strtolower(trim((string) ($user->role ?? ''))) === 'admin';
+            $report = Report::find($photo->report_id);
+            if (!$isAdmin && (!$report || (int) $report->user_id !== (int) $user->id)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Anda tidak memiliki akses untuk melihat foto laporan ini.',
+                ], 403);
+            }
         }
 
         // 1. Jika tersimpan di ImageKit atau URL eksternal, redirect langsung

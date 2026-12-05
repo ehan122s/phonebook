@@ -22,6 +22,32 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class SupabaseOrSanctumAuth
 {
+    public static function resolveUserFromRequest(Request $request): ?User
+    {
+        $sanctumUser = Auth::guard('sanctum')->user();
+        if ($sanctumUser instanceof User) {
+            return $sanctumUser;
+        }
+
+        $token = trim((string) $request->bearerToken());
+        if ($token === '' || substr_count($token, '.') !== 2 || str_contains($token, '|')) {
+            return null;
+        }
+
+        $instance = new self();
+        $claims = $instance->verifySupabaseJwt($token);
+        if ($claims === null) {
+            return null;
+        }
+
+        $email = strtolower(trim((string) ($claims['email'] ?? '')));
+        if ($email === '') {
+            return null;
+        }
+
+        return $instance->resolveOrCreateLocalUser($email, $claims);
+    }
+
     public function handle(Request $request, Closure $next): Response
     {
         // 1. Cek sesi/guard Sanctum terlebih dahulu (termasuk Sanctum::actingAs pada test)
@@ -88,9 +114,13 @@ class SupabaseOrSanctumAuth
     {
         $jwtSecret = (string) config('services.supabase.jwt_secret', '');
         if ($jwtSecret !== '') {
-            $verified = $this->verifyHs256Jwt($token, $jwtSecret);
-            if ($verified !== null) {
-                return $verified;
+            $parts = explode('.', $token);
+            $headerJson = count($parts) === 3 ? $this->base64UrlDecode($parts[0]) : null;
+            $header = is_string($headerJson) ? json_decode($headerJson, true) : null;
+            $alg = is_array($header) ? strtoupper((string) ($header['alg'] ?? '')) : '';
+
+            if ($alg === 'HS256') {
+                return $this->verifyHs256Jwt($token, $jwtSecret);
             }
         }
 
@@ -177,7 +207,7 @@ class SupabaseOrSanctumAuth
         }
 
         $exp = isset($payload['exp']) ? (int) $payload['exp'] : 0;
-        if ($exp > 0 && $exp < time()) {
+        if ($exp <= 0 || $exp < time()) {
             return null;
         }
 

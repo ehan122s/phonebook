@@ -285,9 +285,9 @@ class AiAgentToolService
             },
             'manage_categories' => match ($action) {
                 'list' => $this->getCategories(),
-                'create' => $this->createCategory($arguments),
-                'update' => $this->updateCategory($arguments),
-                'delete' => $this->deleteCategory($arguments),
+                'create' => $this->createCategory($arguments, $user),
+                'update' => $this->updateCategory($arguments, $user),
+                'delete' => $this->deleteCategory($arguments, $user),
                 default => ['ok' => false, 'error' => 'Aksi kategori tidak dikenali.'],
             },
             'manage_notifications' => match ($action) {
@@ -356,7 +356,7 @@ class AiAgentToolService
     private function getKths(array $arguments, User $user): array
     {
         try {
-            if (!Schema::connection('db_laporan')->hasTable('kths')) {
+            if (!Schema::hasTable('kths')) {
                 return [
                     'ok' => true,
                     'available' => false,
@@ -365,7 +365,7 @@ class AiAgentToolService
                 ];
             }
 
-            $query = Kth::on('db_laporan');
+            $query = Kth::query();
             if (!$this->isAdmin($user)) {
                 $query->where('user_id', $user->id);
             }
@@ -412,9 +412,9 @@ class AiAgentToolService
             $documentCounts = [];
             if (
                 $kths->isNotEmpty() &&
-                Schema::connection('db_laporan')->hasTable('kth_legalitas_documents')
+                Schema::hasTable('kth_legalitas_documents')
             ) {
-                $documentCounts = KthLegalitasDocument::on('db_laporan')
+                $documentCounts = KthLegalitasDocument::query()
                     ->whereIn('kth_id', $kths->pluck('id'))
                     ->selectRaw('kth_id, COUNT(*) as aggregate')
                     ->groupBy('kth_id')
@@ -455,11 +455,11 @@ class AiAgentToolService
         }
 
         try {
-            if (!Schema::connection('db_laporan')->hasTable('kths')) {
+            if (!Schema::hasTable('kths')) {
                 return ['ok' => false, 'error' => 'Data KTH belum tersedia di server ini.'];
             }
 
-            $query = Kth::on('db_laporan');
+            $query = Kth::query();
             if (!$this->isAdmin($user)) {
                 $query->where('user_id', $user->id);
             }
@@ -469,8 +469,8 @@ class AiAgentToolService
             }
 
             $documents = collect();
-            if (Schema::connection('db_laporan')->hasTable('kth_legalitas_documents')) {
-                $documents = KthLegalitasDocument::on('db_laporan')
+            if (Schema::hasTable('kth_legalitas_documents')) {
+                $documents = KthLegalitasDocument::query()
                     ->where('kth_id', $kth->id)
                     ->orderByDesc('created_at')
                     ->limit(30)
@@ -495,8 +495,8 @@ class AiAgentToolService
                 'nonaktif' => 0,
                 'by_jabatan' => [],
             ];
-            if (Schema::connection('db_laporan')->hasTable('kth_members')) {
-                $members = KthMember::on('db_laporan')
+            if (Schema::hasTable('kth_members')) {
+                $members = KthMember::query()
                     ->where('kth_id', $kth->id)
                     ->get(['nama_lengkap', 'jabatan', 'is_active']);
                 $memberSummary = [
@@ -512,8 +512,8 @@ class AiAgentToolService
             }
 
             $latestAttendance = null;
-            if (Schema::connection('db_laporan')->hasTable('kth_attendances')) {
-                $attendance = KthAttendance::on('db_laporan')
+            if (Schema::hasTable('kth_attendances')) {
+                $attendance = KthAttendance::query()
                     ->where('kth_id', $kth->id)
                     ->orderByDesc('tanggal_kegiatan')
                     ->orderByDesc('id')
@@ -528,8 +528,8 @@ class AiAgentToolService
 
                 if ($attendance) {
                     $attendanceSummary = [];
-                    if (Schema::connection('db_laporan')->hasTable('kth_attendance_details')) {
-                        $attendanceSummary = KthAttendanceDetail::on('db_laporan')
+                    if (Schema::hasTable('kth_attendance_details')) {
+                        $attendanceSummary = KthAttendanceDetail::query()
                             ->where('attendance_id', $attendance->id)
                             ->selectRaw('status_kehadiran, COUNT(*) as aggregate')
                             ->groupBy('status_kehadiran')
@@ -863,7 +863,10 @@ class AiAgentToolService
 
         if (isset($arguments['status'])) {
             $st = strtolower(trim((string) $arguments['status']));
-            if (in_array($st, ['draft', 'terkirim', 'diperiksa', 'disetujui', 'ditolak'], true)) {
+            $allowedStatuses = $this->isAdmin($user)
+                ? ['draft', 'terkirim', 'diperiksa', 'disetujui', 'ditolak']
+                : ['draft', 'terkirim'];
+            if (in_array($st, $allowedStatuses, true)) {
                 $updates['status'] = $st;
             }
         }
@@ -1388,8 +1391,11 @@ class AiAgentToolService
         ];
     }
 
-    private function createCategory(array $arguments): array
+    private function createCategory(array $arguments, User $user): array
     {
+        if (!$this->isAdmin($user)) {
+            return ['ok' => false, 'error' => 'Hanya Administrator yang dapat mengelola kategori.'];
+        }
         $name = trim((string) ($arguments['name'] ?? ''));
         if ($name === '') {
             return ['ok' => false, 'error' => 'Nama kategori wajib diisi.'];
@@ -1408,8 +1414,11 @@ class AiAgentToolService
         ];
     }
 
-    private function updateCategory(array $arguments): array
+    private function updateCategory(array $arguments, User $user): array
     {
+        if (!$this->isAdmin($user)) {
+            return ['ok' => false, 'error' => 'Hanya Administrator yang dapat mengelola kategori.'];
+        }
         $categoryId = (int) ($arguments['category_id'] ?? 0);
         $name = trim((string) ($arguments['name'] ?? ''));
         $category = Category::find($categoryId);
@@ -1434,8 +1443,11 @@ class AiAgentToolService
         ];
     }
 
-    private function deleteCategory(array $arguments): array
+    private function deleteCategory(array $arguments, User $user): array
     {
+        if (!$this->isAdmin($user)) {
+            return ['ok' => false, 'error' => 'Hanya Administrator yang dapat mengelola kategori.'];
+        }
         $categoryId = (int) ($arguments['category_id'] ?? 0);
         $category = Category::find($categoryId);
         if (!$category) {

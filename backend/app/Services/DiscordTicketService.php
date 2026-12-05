@@ -131,7 +131,9 @@ class DiscordTicketService
 
         $baseUrl = rtrim(config('app.url') ?: 'https://phonebook-five-umber.vercel.app', '/');
         $code = $ticket->ticket_code ?: ($ticket->ticket_number ?: "PB-2026-{$ticket->id}");
-        $quickLinks = "[🟡 ACC TIKET]({$baseUrl}/api/tickets/{$code}/action?action=acc) • [🟢 SELESAIKAN TIKET]({$baseUrl}/api/tickets/{$code}/action?action=selesai)";
+        $accUrl = self::buildSignedActionUrl($code, 'acc', $baseUrl);
+        $doneUrl = self::buildSignedActionUrl($code, 'selesai', $baseUrl);
+        $quickLinks = "[🟡 ACC TIKET]({$accUrl}) • [🟢 SELESAIKAN TIKET]({$doneUrl})";
 
         return [
             'title' => 'LAPORAN MASALAH PHONEBOOK',
@@ -395,17 +397,41 @@ class DiscordTicketService
     }
 
     /**
+     * Membuat URL aksi tiket bertanda tangan HMAC agar tautan Discord tidak dapat dipalsukan.
+     */
+    public static function buildSignedActionUrl(string $ticketCode, string $action = 'acc', ?string $baseUrl = null): string
+    {
+        $resolvedBase = rtrim($baseUrl ?: (config('app.url') ?: 'https://phonebook-five-umber.vercel.app'), '/');
+        $expiresAt = time() + (30 * 86400);
+        $sig = self::generateActionSignature($ticketCode, $expiresAt);
+
+        return "{$resolvedBase}/api/tickets/" . rawurlencode($ticketCode)
+            . "/action?action=" . rawurlencode($action)
+            . "&exp={$expiresAt}&sig={$sig}";
+    }
+
+    public static function generateActionSignature(string $ticketCode, int $expiresAt): string
+    {
+        $secret = (string) (config('app.key') ?: config('services.discord.public_key') ?: 'phonebook-ticket-secret');
+        return hash_hmac('sha256', "ticket-action|{$ticketCode}|{$expiresAt}", $secret);
+    }
+
+    public static function verifyActionSignature(string $ticketCode, int $expiresAt, string $signature): bool
+    {
+        if ($ticketCode === '' || $expiresAt <= time() || $signature === '') {
+            return false;
+        }
+        $expected = self::generateActionSignature($ticketCode, $expiresAt);
+        return hash_equals($expected, $signature);
+    }
+
+    /**
      * Memeriksa apakah Developer ID Discord diizinkan melakukan approval.
      */
     public static function isDeveloperAuthorized(?string $developerId): bool
     {
         $allowedIds = config('services.discord.allowed_developer_ids', []);
-        if (empty($allowedIds)) {
-            // Jika belum ada filter ID spesifik di konfigurasi, izinkan developer
-            return true;
-        }
-
-        if (empty($developerId)) {
+        if (empty($allowedIds) || empty($developerId)) {
             return false;
         }
 
@@ -428,6 +454,9 @@ class DiscordTicketService
         }
 
         $rawBody = $request->getContent();
+        if (!ctype_digit((string) $timestamp) || abs(time() - (int) $timestamp) > 300) {
+            return false;
+        }
         $message = $timestamp . $rawBody;
 
         if (function_exists('sodium_crypto_sign_verify_detached')) {

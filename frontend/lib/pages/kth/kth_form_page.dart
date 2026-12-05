@@ -203,8 +203,11 @@ class _KthFormPageState extends State<KthFormPage> {
       final id = widget.existing?['id'] != null
           ? int.tryParse(widget.existing!['id'].toString())
           : null;
+      final localId = widget.existing?['local_id'] != null
+          ? int.tryParse(widget.existing!['local_id'].toString())
+          : null;
 
-      final saved = await KthService.saveKth(payload, id: id);
+      final saved = await KthService.saveKth(payload, id: id, localId: localId);
       if (!mounted) return;
       Navigator.pop(context, saved);
     } catch (e) {

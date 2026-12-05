@@ -89,6 +89,9 @@ class PhonebookApp extends StatelessWidget {
           themeMode: settings.themeMode,
           theme: _buildLightTheme(),
           darkTheme: _buildDarkTheme(),
+          routes: {
+            '/login': (_) => const LoginPage(),
+          },
           builder: (context, child) {
             return MediaQuery(
               data: MediaQuery.of(context).copyWith(
@@ -350,18 +353,16 @@ class _SplashScreenState extends State<SplashScreen>
     _navTimer?.cancel();
 
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = (prefs.getString('token') ?? '').trim();
     final role = (prefs.getString('role') ?? '').trim().toLowerCase();
-    final email = (prefs.getString('email') ?? '').trim().toLowerCase();
 
-    final bool isLoggedIn = token != null && token.isNotEmpty;
-    final bool isAdmin = role == 'admin' ||
-        email == 'admin@kehutanan.go.id' ||
-        email == 'admin@phonebook.com' ||
-        email == 'admin@gmail.com' ||
-        email.startsWith('admin@');
+    final bool isValidToken = token.isNotEmpty &&
+        !token.startsWith('offline_') &&
+        !token.startsWith('google_session_') &&
+        !token.startsWith('google_reg_');
+    final bool isAdmin = role == 'admin';
 
-    final Widget targetPage = isLoggedIn
+    final Widget targetPage = isValidToken
         ? (isAdmin ? const AdminPage() : const HomePage())
         : const LoginPage();
 

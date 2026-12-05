@@ -95,6 +95,13 @@ class BugReport extends Model
             $nextSeq = ((int) $matches[1]) + 1;
         }
 
-        return sprintf('%s%04d', $prefix, $nextSeq);
+        // Hindari tabrakan kode tiket saat permintaan bersamaan
+        do {
+            $candidate = sprintf('%s%04d', $prefix, $nextSeq);
+            $exists = self::where('ticket_code', $candidate)->exists();
+            $nextSeq++;
+        } while ($exists);
+
+        return $candidate;
     }
 }

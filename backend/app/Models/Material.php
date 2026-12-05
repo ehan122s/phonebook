@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\URL;
 
 class Material extends Model
 {
@@ -27,7 +28,7 @@ class Material extends Model
     protected $appends = [
         'uploader',
         'download_url',
-
+        'preview_url',
     ];
 
     /**
@@ -67,14 +68,23 @@ class Material extends Model
             return trim($this->file_path);
         }
 
-        $base = 'https://phonebook-five-umber.vercel.app';
-        if (!app()->runningInConsole() && request()) {
-            $host = request()->getSchemeAndHttpHost();
-            if ($host && !str_contains($host, 'localhost') && !str_contains($host, '127.0.0.1')) {
-                $base = $host;
-            }
+        try {
+            return URL::temporarySignedRoute('materials.download', now()->addHours(2), ['id' => $this->id]);
+        } catch (\Throwable $e) {
+            return '/api/materials/' . $this->id . '/download';
+        }
+    }
+
+    public function getPreviewUrlAttribute(): string
+    {
+        if (is_string($this->file_path) && preg_match('/^https?:\/\//i', trim($this->file_path))) {
+            return trim($this->file_path);
         }
 
-        return rtrim($base, '/') . '/api/materials/' . $this->id . '/download';
+        try {
+            return URL::temporarySignedRoute('materials.preview', now()->addHours(2), ['id' => $this->id]);
+        } catch (\Throwable $e) {
+            return '/api/materials/' . $this->id . '/preview';
+        }
     }
 }

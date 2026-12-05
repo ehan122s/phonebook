@@ -156,7 +156,14 @@ class DeviceFileStorageService {
       }
     }
 
-    // 3. Fallback umum: getApplicationDocumentsDirectory
+    // 3. Fallback umum: getApplicationDocumentsDirectory (khusus non-Web)
+    if (kIsWeb) {
+      return StorageSaveResult(
+        success: false,
+        fileName: cleanName,
+        message: 'Unduhan langsung di browser tidak dapat menyimpan ke direktori lokal.',
+      );
+    }
     try {
       final docDir = await getApplicationDocumentsDirectory();
       final uniqueFile = getUniqueFile(docDir, cleanName);

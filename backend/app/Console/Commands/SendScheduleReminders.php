@@ -39,9 +39,15 @@ class SendScheduleReminders extends Command
             });
         }
 
-        // Jangan kirim ulang yang sudah berstatus 'sent'
-        $query->where('whatsapp_status', '!=', 'sent')
+        // Jangan kirim ulang yang sudah berstatus 'sent' atau 'scheduled' (sudah ditangani Fonnte) maupun jadwal selesai
+        $query->whereNotIn('whatsapp_status', ['sent', 'scheduled'])
+              ->whereNull('whatsapp_message_id')
               ->where('whatsapp_sent', false);
+        if (Schema::hasColumn('schedules', 'is_completed')) {
+            $query->where(function ($q) {
+                $q->whereNull('is_completed')->orWhere('is_completed', false);
+            });
+        }
 
         $schedules = $query->get();
 

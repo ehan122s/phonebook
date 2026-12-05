@@ -226,7 +226,10 @@ class SyncService {
 
           if (allAttachmentsOk) {
             await db.updateSyncStatus(localId, 'synced', serverId: serverId);
-            await _removeLocalDraftMirror('local_$localId');
+            await _removeLocalDraftMirror(
+              'local_$localId',
+              accountKey: resolvedKey,
+            );
             syncedCount++;
           } else {
             await db.updateSyncStatus(
@@ -262,17 +265,25 @@ class SyncService {
     }
   }
 
-  static Future<void> _removeLocalDraftMirror(String localRecordId) async {
+  static Future<void> _removeLocalDraftMirror(
+    String localRecordId, {
+    String accountKey = '',
+  }) async {
     try {
-      const draftKey = 'phonebook_laporan_drafts_v1';
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(draftKey);
-      if (raw == null || raw.isEmpty) return;
-      final list = (jsonDecode(raw) as List<dynamic>)
-          .map((e) => Map<String, dynamic>.from(e))
-          .where((e) => e['id'].toString() != localRecordId)
-          .toList();
-      await prefs.setString(draftKey, jsonEncode(list));
+      final keysToClean = <String>{
+        'phonebook_laporan_drafts_v1',
+        if (accountKey.isNotEmpty) 'phonebook_laporan_drafts_v2_$accountKey',
+      };
+      for (final draftKey in keysToClean) {
+        final raw = prefs.getString(draftKey);
+        if (raw == null || raw.isEmpty) continue;
+        final list = (jsonDecode(raw) as List<dynamic>)
+            .map((e) => Map<String, dynamic>.from(e))
+            .where((e) => e['id'].toString() != localRecordId)
+            .toList();
+        await prefs.setString(draftKey, jsonEncode(list));
+      }
     } catch (_) {}
   }
 }

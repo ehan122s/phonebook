@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\URL;
 
 class ReportPhoto extends Model
 {
@@ -52,16 +53,12 @@ class ReportPhoto extends Model
             return $this->photo;
         }
 
-        // 3. Fallback untuk foto lama (storage lokal atau base64 legacy)
-        $base = 'https://phonebook-five-umber.vercel.app';
-        if (!app()->runningInConsole() && request()) {
-            $host = request()->getSchemeAndHttpHost();
-            if ($host && !str_contains($host, 'localhost') && !str_contains($host, '127.0.0.1')) {
-                $base = $host;
-            }
+        // 3. Fallback untuk foto lama (storage lokal atau base64 legacy) menggunakan signed URL
+        try {
+            return URL::temporarySignedRoute('report-photos.file', now()->addHours(2), ['id' => $this->id]);
+        } catch (\Throwable $e) {
+            return '/api/report-photos/' . $this->id . '/file';
         }
-
-        return rtrim($base, '/') . '/api/report-photos/' . $this->id . '/file';
     }
 
     /**

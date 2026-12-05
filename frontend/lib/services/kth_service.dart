@@ -202,6 +202,7 @@ class KthService {
   static Future<Map<String, dynamic>> saveKth(
     Map<String, dynamic> payload, {
     int? id,
+    int? localId,
   }) async {
     final auth = await _authContext();
     if (!_isOfflineToken(auth.token)) {
@@ -238,23 +239,40 @@ class KthService {
       }
     }
 
-    // Simpan sebagai draft offline per akun jika belum ada internet (untuk KTH baru)
+    // Simpan atau perbarui draft offline per akun jika belum ada internet
     final db = await _tryGetDb();
     if (db == null) {
       throw Exception('Tidak dapat menyimpan data KTH tanpa koneksi internet pada perangkat ini.');
     }
-    final localId = await db.insert('offline_kths', {
-      'account_key': auth.accountKey,
-      'server_id': id,
-      'nama_kth': (payload['nama_kth'] ?? 'KTH Baru').toString(),
-      'payload_json': jsonEncode(payload),
-      'sync_status': 'pending',
-      'updated_at': DateTime.now().toIso8601String(),
-    });
+    int resolvedLocalId;
+    if (localId != null) {
+      await db.update(
+        'offline_kths',
+        {
+          'server_id': id,
+          'nama_kth': (payload['nama_kth'] ?? 'KTH Baru').toString(),
+          'payload_json': jsonEncode(payload),
+          'sync_status': 'pending',
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: 'local_id = ? AND account_key = ?',
+        whereArgs: [localId, auth.accountKey],
+      );
+      resolvedLocalId = localId;
+    } else {
+      resolvedLocalId = await db.insert('offline_kths', {
+        'account_key': auth.accountKey,
+        'server_id': id,
+        'nama_kth': (payload['nama_kth'] ?? 'KTH Baru').toString(),
+        'payload_json': jsonEncode(payload),
+        'sync_status': 'pending',
+        'updated_at': DateTime.now().toIso8601String(),
+      });
+    }
 
     return {
       ...payload,
-      'local_id': localId,
+      'local_id': resolvedLocalId,
       'is_offline': true,
       'legalitas_documents_count': 0,
     };
@@ -560,7 +578,15 @@ class KthService {
         if (kIsWeb) continue;
         final kthId = doc['kth_id'] as int;
         final filePath = (doc['local_file_path'] ?? '').toString();
-        if (filePath.isEmpty || !File(filePath).existsSync()) continue;
+        if (filePath.isEmpty || !File(filePath).existsSync()) {
+          await db.update(
+            'offline_kth_legalitas',
+            {'sync_status': 'error'},
+            where: 'local_id = ?',
+            whereArgs: [doc['local_id']],
+          );
+          continue;
+        }
         final bytes = await File(filePath).readAsBytes();
         final metaRaw = jsonDecode((doc['metadata_json'] ?? '{}').toString()) as Map;
         final fields = metaRaw.map((k, v) => MapEntry(k.toString(), v.toString()));

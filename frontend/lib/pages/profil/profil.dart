@@ -28,6 +28,10 @@ import '../../widgets/profil/profile_sync_status.dart';
 class ProfilPage extends StatefulWidget {
   const ProfilPage({super.key});
 
+  static void clearStaticCache() {
+    _ProfilPageState._cachedProfile = null;
+  }
+
   @override
   State<ProfilPage> createState() => _ProfilPageState();
 }
@@ -310,38 +314,14 @@ class _ProfilPageState extends State<ProfilPage> {
         }
       } catch (_) {}
     }
+  }
 
-    if (email.isNotEmpty) {
-      try {
-        final checkRes = await http
-            .post(
-              Uri.parse('${ApiConstants.baseUrl}/api/google-check'),
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-              },
-              body: jsonEncode({'email': email}),
-            )
-            .timeout(const Duration(seconds: 5));
-
-        if (checkRes.statusCode == 200) {
-          final body = jsonDecode(checkRes.body);
-          final userMap = body['data']?['user'];
-          if (body['success'] == true && userMap is Map) {
-            await _applyBackendUserMap(Map<String, dynamic>.from(userMap));
-            final newToken = body['data']?['token']?.toString() ?? '';
-            if (newToken.isNotEmpty) {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setString('token', newToken);
-              if (mounted) {
-                setState(() => _token = newToken);
-                _syncMemoryCache();
-              }
-            }
-          }
-        }
-      } catch (_) {}
-    }
+  Future<String> _resolveAccountKey(SharedPreferences prefs) async {
+    final email = (prefs.getString('email') ?? '').trim().toLowerCase();
+    if (email.isNotEmpty) return email;
+    final uid = (prefs.getString('user_id') ?? '').trim();
+    if (uid.isNotEmpty) return 'uid_$uid';
+    return '';
   }
 
   Future<void> _loadActivityStats() async {
@@ -349,15 +329,21 @@ class _ProfilPageState extends State<ProfilPage> {
       final prefs = await SharedPreferences.getInstance();
       final token = (prefs.getString('token') ?? '').trim();
       final online = await ConnectivityService.instance.isOnline();
+      final accountKey = await _resolveAccountKey(prefs);
 
-      final allLocalReports = await OfflineDatabase.instance.getAllLocalReports();
-      final pendingCount = await OfflineDatabase.instance.getPendingCount();
+      final allLocalReports = await OfflineDatabase.instance.getAllLocalReports(
+        accountKey: accountKey,
+      );
+      final pendingCount = await OfflineDatabase.instance.getPendingCount(
+        accountKey: accountKey,
+      );
 
       int laporanCount = allLocalReports.length;
       if (online &&
           token.isNotEmpty &&
           !token.startsWith('offline_') &&
-          !token.startsWith('google_session_')) {
+          !token.startsWith('google_session_') &&
+          !token.startsWith('google_reg_')) {
         try {
           final serverReports = await LaporanService.fetchReports(token);
           if (serverReports.length > laporanCount) {
@@ -365,7 +351,10 @@ class _ProfilPageState extends State<ProfilPage> {
           }
         } catch (_) {}
       } else {
-        final rawDrafts = prefs.getString('phonebook_laporan_drafts_v1');
+        final draftKey = accountKey.isNotEmpty
+            ? 'phonebook_laporan_drafts_v2_$accountKey'
+            : 'phonebook_laporan_drafts_v2_guest';
+        final rawDrafts = prefs.getString(draftKey);
         if (rawDrafts != null && rawDrafts.isNotEmpty) {
           try {
             final list = jsonDecode(rawDrafts) as List;
@@ -406,8 +395,11 @@ class _ProfilPageState extends State<ProfilPage> {
 
   Future<void> _calculateStorageUsage() async {
     try {
-      final db = await OfflineDatabase.instance.database;
-      final reports = await db.query('offline_reports');
+      final prefs = await SharedPreferences.getInstance();
+      final accountKey = await _resolveAccountKey(prefs);
+      final reports = await OfflineDatabase.instance.getAllLocalReports(
+        accountKey: accountKey,
+      );
       final bytes = utf8.encode(jsonEncode(reports)).length;
       final kb = (bytes / 1024).toStringAsFixed(1);
 
@@ -688,11 +680,15 @@ class _ProfilPageState extends State<ProfilPage> {
                   _syncMemoryCache();
                 }
 
+                bool serverUpdated = false;
+                String serverMessage = 'Profil berhasil diperbarui.';
                 if (_isOnline &&
                     _token.isNotEmpty &&
-                    !_token.startsWith('offline_')) {
+                    !_token.startsWith('offline_') &&
+                    !_token.startsWith('google_session_') &&
+                    !_token.startsWith('google_reg_')) {
                   try {
-                    await http
+                    final res = await http
                         .post(
                           Uri.parse('${ApiConstants.baseUrl}/api/user/profile'),
                           headers: {
@@ -706,15 +702,33 @@ class _ProfilPageState extends State<ProfilPage> {
                             'wilayah': newWil,
                           }),
                         )
-                        .timeout(const Duration(seconds: 4));
-                  } catch (_) {}
+                        .timeout(const Duration(seconds: 8));
+                    serverUpdated = res.statusCode == 200;
+                    if (!serverUpdated) {
+                      try {
+                        final body = jsonDecode(res.body);
+                        serverMessage = body['message']?.toString() ??
+                            'Profil disimpan lokal, namun gagal sinkron ke server (HTTP ${res.statusCode}).';
+                      } catch (_) {
+                        serverMessage =
+                            'Profil disimpan lokal, namun gagal sinkron ke server (HTTP ${res.statusCode}).';
+                      }
+                    }
+                  } catch (_) {
+                    serverMessage =
+                        'Profil disimpan lokal, namun gagal terhubung ke server.';
+                  }
+                } else {
+                  serverUpdated = true;
                 }
 
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Profil berhasil diperbarui.'),
-                      backgroundColor: Color(0xFF285C2E),
+                    SnackBar(
+                      content: Text(serverMessage),
+                      backgroundColor: serverUpdated
+                          ? const Color(0xFF285C2E)
+                          : const Color(0xFFE65100),
                       behavior: SnackBarBehavior.floating,
                     ),
                   );
@@ -931,47 +945,69 @@ class _ProfilPageState extends State<ProfilPage> {
 
                   Navigator.pop(ctx);
 
-                  if (_isOnline &&
-                      _token.isNotEmpty &&
-                      !_token.startsWith('offline_')) {
-                    try {
-                      final res = await http
-                          .post(
-                            Uri.parse(
-                              '${ApiConstants.baseUrl}/api/user/change-password',
-                            ),
-                            headers: {
-                              'Accept': 'application/json',
-                              'Content-Type': 'application/json',
-                              'Authorization': 'Bearer $_token',
-                            },
-                            body: jsonEncode({
-                              'current_password': oldP,
-                              'new_password': newP,
-                              'new_password_confirmation': confP,
-                            }),
-                          )
-                          .timeout(const Duration(seconds: 4));
+                  if (!_isOnline ||
+                      _token.isEmpty ||
+                      _token.startsWith('offline_') ||
+                      _token.startsWith('google_session_') ||
+                      _token.startsWith('google_reg_')) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Mengubah kata sandi memerlukan koneksi internet dan sesi login aktif.'),
+                          backgroundColor: Color(0xFFC62828),
+                        ),
+                      );
+                    }
+                    return;
+                  }
 
-                      if (res.statusCode == 200) {
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Kata sandi berhasil diperbarui.'),
-                              backgroundColor: Color(0xFF285C2E),
-                            ),
-                          );
-                        }
-                        return;
+                  String errorMsg = 'Gagal memperbarui kata sandi. Coba lagi nanti.';
+                  try {
+                    final res = await http
+                        .post(
+                          Uri.parse(
+                            '${ApiConstants.baseUrl}/api/user/change-password',
+                          ),
+                          headers: {
+                            'Accept': 'application/json',
+                            'Content-Type': 'application/json',
+                            'Authorization': 'Bearer $_token',
+                          },
+                          body: jsonEncode({
+                            'current_password': oldP,
+                            'new_password': newP,
+                            'new_password_confirmation': confP,
+                          }),
+                        )
+                        .timeout(const Duration(seconds: 10));
+
+                    if (res.statusCode == 200) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Kata sandi berhasil diperbarui.'),
+                            backgroundColor: Color(0xFF285C2E),
+                          ),
+                        );
+                      }
+                      return;
+                    }
+
+                    try {
+                      final body = jsonDecode(res.body);
+                      if (body is Map && body['message'] != null) {
+                        errorMsg = body['message'].toString();
                       }
                     } catch (_) {}
+                  } catch (_) {
+                    errorMsg = 'Gagal terhubung ke server untuk mengubah kata sandi.';
                   }
 
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Kata sandi diperbarui secara lokal.'),
-                        backgroundColor: Color(0xFF285C2E),
+                      SnackBar(
+                        content: Text(errorMsg),
+                        backgroundColor: const Color(0xFFC62828),
                       ),
                     );
                   }
@@ -1864,10 +1900,13 @@ class _ProfilPageState extends State<ProfilPage> {
                   }
                 } catch (_) {}
 
-                // Simpan riwayat lokal & notifikasi
+                // Simpan riwayat lokal & notifikasi terisolasi per akun
                 try {
                   final prefs = await SharedPreferences.getInstance();
-                  const bugStorageKey = 'phonebook_bug_reports_v1';
+                  final accKey = await _resolveAccountKey(prefs);
+                  final bugStorageKey = accKey.isNotEmpty
+                      ? 'phonebook_bug_reports_v2_$accKey'
+                      : 'phonebook_bug_reports_v2_guest';
                   final rawBugs = prefs.getString(bugStorageKey);
                   final List<Map<String, dynamic>> bugList = [];
                   if (rawBugs != null && rawBugs.isNotEmpty) {
@@ -2274,10 +2313,13 @@ class _ProfilPageState extends State<ProfilPage> {
                 }
               } catch (_) {}
 
-              // Gabungkan dengan cache lokal jika ada tiket offline yang belum tersinkron
+              // Gabungkan dengan cache lokal ter-scope akun aktif jika ada tiket offline
               try {
                 final prefs = await SharedPreferences.getInstance();
-                const bugStorageKey = 'phonebook_bug_reports_v1';
+                final accKey = await _resolveAccountKey(prefs);
+                final bugStorageKey = accKey.isNotEmpty
+                    ? 'phonebook_bug_reports_v2_$accKey'
+                    : 'phonebook_bug_reports_v2_guest';
                 final rawBugs = prefs.getString(bugStorageKey);
                 if (rawBugs != null && rawBugs.isNotEmpty) {
                   final List localList = jsonDecode(rawBugs);

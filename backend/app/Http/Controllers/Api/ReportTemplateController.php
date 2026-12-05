@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\SupabaseOrSanctumAuth;
 use App\Models\Report;
 use App\Models\ReportTemplate;
 use App\Models\User;
@@ -467,7 +468,7 @@ class ReportTemplateController extends Controller
     /**
      * Display the specified template.
      */
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $template = ReportTemplate::find($id);
 
@@ -476,6 +477,16 @@ class ReportTemplateController extends Controller
                 'success' => false,
                 'message' => 'Template laporan tidak ditemukan',
             ], 404);
+        }
+
+        if (!$template->is_active) {
+            $user = SupabaseOrSanctumAuth::resolveUserFromRequest($request);
+            if (!$this->isAdmin($user)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Template laporan tidak ditemukan',
+                ], 404);
+            }
         }
 
         return response()->json([

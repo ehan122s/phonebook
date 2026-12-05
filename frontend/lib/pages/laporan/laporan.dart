@@ -18,6 +18,7 @@ import '../../widgets/laporan/report_card.dart';
 import '../../widgets/laporan/report_dialogs.dart';
 import '../../widgets/laporan/report_templates.dart';
 import '../../widgets/laporan/user_monitoring_comparison_card.dart';
+import '../login/login.dart';
 import '../profil/profil.dart';
 
 /// Main page for managing field reports (User) and report templates + monitoring (Admin).
@@ -99,15 +100,8 @@ class _LaporanPageState extends State<LaporanPage> {
   Future<void> _initRoleAndTemplates() async {
     final prefs = await SharedPreferences.getInstance();
     final role = (prefs.getString('role') ?? '').trim().toLowerCase();
-    final email = (prefs.getString('email') ?? '').trim().toLowerCase();
 
-    final detectedAdmin =
-        widget.isAdminMode ??
-        (role == 'admin' ||
-            email == 'admin@kehutanan.go.id' ||
-            email == 'admin@phonebook.com' ||
-            email == 'admin@gmail.com' ||
-            email.startsWith('admin@'));
+    final detectedAdmin = widget.isAdminMode ?? (role == 'admin');
 
     final loadedTemplates = await ReportTemplateManager.loadTemplates();
 
@@ -176,7 +170,7 @@ class _LaporanPageState extends State<LaporanPage> {
     final pendingCount = await OfflineDatabase.instance.getPendingCount(
       accountKey: accountKey,
     );
-    if (pendingCount == 0) return;
+    if (pendingCount == 0 || !mounted) return;
 
     setState(() => _isSyncing = true);
 
@@ -286,7 +280,9 @@ class _LaporanPageState extends State<LaporanPage> {
       }
 
       final isOfflineToken =
-          token.startsWith('offline_') || token.startsWith('google_session_');
+          token.startsWith('offline_') ||
+          token.startsWith('google_session_') ||
+          token.startsWith('google_reg_');
       final String accountKey = _resolveAccountKey(prefs);
       final String userDraftKey = _userDraftStorageKey(prefs);
 
@@ -418,6 +414,8 @@ class _LaporanPageState extends State<LaporanPage> {
             });
           }
         } on UnauthorizedException catch (e) {
+          final prefsNow = await SharedPreferences.getInstance();
+          await clearAuthSessionKeys(prefsNow);
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -841,6 +839,37 @@ class _LaporanPageState extends State<LaporanPage> {
     Map<String, dynamic> laporan,
     String newStatus,
   ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = (prefs.getString('token') ?? '').trim();
+    final serverId = int.tryParse((laporan['id'] ?? '').toString());
+    if (serverId != null &&
+        token.isNotEmpty &&
+        !token.startsWith('offline_') &&
+        !token.startsWith('google_session_') &&
+        !token.startsWith('google_reg_')) {
+      try {
+        final res = await LaporanService.submitReport(
+          token: token,
+          existingId: serverId,
+          payload: {'status': newStatus.toLowerCase()},
+        );
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw Exception('HTTP ${res.statusCode}');
+        }
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal memperbarui status laporan di server: $e'),
+            backgroundColor: Colors.red.shade600,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+    }
+
+    if (!mounted) return;
     setState(() {
       final idx = _laporanList.indexWhere((r) => r['id'] == laporan['id']);
       if (idx >= 0) {
@@ -849,7 +878,6 @@ class _LaporanPageState extends State<LaporanPage> {
     });
     await _persistReports();
 
-    final prefs = await SharedPreferences.getInstance();
     final rawArc = prefs.getString(_archiveStorageKey);
     if (rawArc != null && rawArc.isNotEmpty) {
       try {
@@ -980,14 +1008,10 @@ class _LaporanPageState extends State<LaporanPage> {
       );
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _laporanList.removeWhere((item) => item['id'] == laporan['id']);
-      });
-      await _persistReports();
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Laporan "${laporan['judul']}" dihapus dari daftar.'),
+          content: Text('Gagal menghapus laporan di server: ${LaporanService.friendlyErrorMessage(e)}'),
+          backgroundColor: Colors.red.shade600,
           behavior: SnackBarBehavior.floating,
         ),
       );

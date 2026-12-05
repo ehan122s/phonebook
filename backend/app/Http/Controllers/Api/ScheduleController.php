@@ -64,9 +64,9 @@ class ScheduleController extends Controller
         $now = Carbon::now(self::TIMEZONE);
         $userId = $request->user()->id;
 
-        // Batch update jika ada jadwal whatsapp pending yang sudah jatuh tempo dalam 1 query efisien
+        // Batch update jika ada jadwal whatsapp terjadwal di Fonnte yang sudah jatuh tempo dalam 1 query efisien
         Schedule::where('user_id', $userId)
-            ->where('whatsapp_status', 'pending')
+            ->whereIn('whatsapp_status', ['pending', 'scheduled'])
             ->whereNotNull('whatsapp_message_id')
             ->where('reminder_at', '<=', $now)
             ->update([
@@ -102,7 +102,7 @@ class ScheduleController extends Controller
         }
 
         // Sinkronisasi status jadwal jika sudah jatuh tempo
-        if ($schedule->whatsapp_status === 'pending' && !empty($schedule->whatsapp_message_id) && !empty($schedule->reminder_at)) {
+        if (in_array($schedule->whatsapp_status, ['pending', 'scheduled'], true) && !empty($schedule->whatsapp_message_id) && !empty($schedule->reminder_at)) {
             $now = Carbon::now(self::TIMEZONE);
             $remAt = $schedule->reminder_at instanceof Carbon ? $schedule->reminder_at : Carbon::parse($schedule->reminder_at);
             if ($remAt->lessThanOrEqualTo($now)) {
@@ -216,7 +216,7 @@ class ScheduleController extends Controller
         if ($enableWaNotification && !empty($schedule->reminder_at)) {
             try {
                 $targetPhone = $waPhone
-                    ?: ($request->user() ? ($request->user()->whatsapp_number ?: $request->user()->phone ?: $request->user()->no_hp) : null);
+                    ?: ($request->user() ? $request->user()->whatsapp_number : null);
 
                 if (empty($targetPhone) || !\App\Services\WhatsappService::isValidPhone((string) $targetPhone)) {
                     $schedule->update([
@@ -242,7 +242,7 @@ class ScheduleController extends Controller
                     if (!empty($res['success'])) {
                         if (!empty($res['is_scheduled'])) {
                             $schedule->update([
-                                'whatsapp_status' => 'pending',
+                                'whatsapp_status' => 'scheduled',
                                 'whatsapp_message_id' => $res['message_id'] ?? null,
                                 'whatsapp_error' => null,
                             ]);
@@ -265,7 +265,7 @@ class ScheduleController extends Controller
             } catch (\Throwable $e) {
                 $schedule->update([
                     'whatsapp_status' => 'failed',
-                    'whatsapp_error' => 'Exception: ' . $e->getMessage(),
+                    'whatsapp_error' => 'Gagal memproses pengingat WhatsApp.',
                 ]);
             }
         }
@@ -331,6 +331,23 @@ class ScheduleController extends Controller
             ? $validated['wa_phone']
             : $schedule->wa_phone;
 
+        $oldReminderAt = $schedule->reminder_at ? Carbon::parse($schedule->reminder_at)->format('Y-m-d H:i') : null;
+        $newReminderAtCarbon = $this->calculateReminderAt($dateOnly, $startTime, $reminderEnabled, $reminderMinutes);
+        $newReminderAtStr = $newReminderAtCarbon ? $newReminderAtCarbon->format('Y-m-d H:i') : null;
+        $isCompleted = array_key_exists('is_completed', $validated)
+            ? (bool) $validated['is_completed']
+            : (bool) ($schedule->is_completed ?? false);
+        $shouldRescheduleWa = $enableWaNotification
+            && !$isCompleted
+            && $newReminderAtCarbon !== null
+            && $newReminderAtCarbon->isFuture()
+            && (
+                !(bool) $schedule->enable_wa_notification ||
+                $oldReminderAt !== $newReminderAtStr ||
+                $waPhone !== $schedule->wa_phone ||
+                $title !== $schedule->title
+            );
+
         $updateData = [
             'title' => $title,
             'date' => $dateOnly,
@@ -339,13 +356,18 @@ class ScheduleController extends Controller
             'location' => array_key_exists('location', $validated) ? $validated['location'] : $schedule->location,
             'description' => array_key_exists('description', $validated) ? $validated['description'] : $schedule->description,
             'reminder_enabled' => $reminderEnabled,
-            'reminder_at' => $this->calculateReminderAt($dateOnly, $startTime, $reminderEnabled, $reminderMinutes),
+            'reminder_at' => $newReminderAtCarbon,
             'enable_wa_notification' => $enableWaNotification,
             'wa_phone' => $waPhone,
-            'whatsapp_sent' => false,
-            'whatsapp_status' => $enableWaNotification ? 'pending' : 'disabled',
-            'whatsapp_error' => null,
         ];
+
+        if ($shouldRescheduleWa) {
+            $updateData['whatsapp_sent'] = false;
+            $updateData['whatsapp_status'] = 'pending';
+            $updateData['whatsapp_error'] = null;
+        } elseif (!$enableWaNotification) {
+            $updateData['whatsapp_status'] = 'disabled';
+        }
 
         if (Schema::hasColumn('schedules', 'category') && isset($validated['category'])) {
             $updateData['category'] = $validated['category'];
@@ -360,11 +382,11 @@ class ScheduleController extends Controller
         $schedule->update($updateData);
         $schedule->setAttribute('reminder_minutes', $reminderMinutes);
 
-        // Otomatis daftarkan ulang pengingat WhatsApp di server Fonnte
-        if ($enableWaNotification && !empty($updateData['reminder_at'])) {
+        // Hanya jadwalkan ulang WA bila jadwal belum selesai, waktu pengingat di masa depan, dan detail pengingat berubah
+        if ($shouldRescheduleWa) {
             try {
                 $targetPhone = $waPhone
-                    ?: ($request->user() ? ($request->user()->whatsapp_number ?: $request->user()->phone ?: $request->user()->no_hp) : null);
+                    ?: ($request->user() ? $request->user()->whatsapp_number : null);
 
                 if (empty($targetPhone) || !\App\Services\WhatsappService::isValidPhone((string) $targetPhone)) {
                     $schedule->update([
@@ -381,16 +403,14 @@ class ScheduleController extends Controller
                         $reminderMinutes,
                         $updateData['description'] ?? $schedule->description
                     );
-                    $remTimestamp = $updateData['reminder_at'] instanceof Carbon
-                        ? $updateData['reminder_at']->timestamp
-                        : Carbon::parse($updateData['reminder_at'])->timestamp;
+                    $remTimestamp = $newReminderAtCarbon->timestamp;
 
                     $res = \App\Services\WhatsappService::sendReminder($targetPhone, $reminderMsg, $remTimestamp);
 
                     if (!empty($res['success'])) {
                         if (!empty($res['is_scheduled'])) {
                             $schedule->update([
-                                'whatsapp_status' => 'pending',
+                                'whatsapp_status' => 'scheduled',
                                 'whatsapp_message_id' => $res['message_id'] ?? null,
                                 'whatsapp_error' => null,
                             ]);
@@ -413,7 +433,7 @@ class ScheduleController extends Controller
             } catch (\Throwable $e) {
                 $schedule->update([
                     'whatsapp_status' => 'failed',
-                    'whatsapp_error' => 'Exception: ' . $e->getMessage(),
+                    'whatsapp_error' => 'Gagal memproses pengingat WhatsApp.',
                 ]);
             }
         }

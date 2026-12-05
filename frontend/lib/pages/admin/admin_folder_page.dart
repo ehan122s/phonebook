@@ -211,10 +211,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
       } catch (_) {}
     }
 
-    // Sinkronkan juga jadwal & laporan yang dibuat oleh user di perangkat ini
-    final lastUserName =
-        prefs.getString('profil_nama') ?? 'Pengguna';
-
+    // Sinkronkan juga jadwal & laporan yang dibuat di perangkat ini tanpa menimpa pemilik asli dengan user terakhir
     final rawJadwal = prefs.getString(_jadwalStorageKey);
     if (rawJadwal != null && rawJadwal.isNotEmpty) {
       try {
@@ -232,7 +229,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
               'kategori': _normalizeCategory(
                 (map['kategori'] ?? 'Penyuluhan').toString(),
               ),
-              'userName': lastUserName,
+              'userName': (map['pelapor'] ?? map['userName'] ?? 'Arsip Lokal').toString(),
               'wilayah': map['lokasi'] ?? 'Kecamatan Garut',
               'tanggal': map['tanggalIso'] ?? '20 Oktober 2026',
               'waktu': map['waktu'] ?? '08:00',
@@ -260,7 +257,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
               'kategori': _normalizeCategory(
                 (map['jenis'] ?? 'Penyuluhan').toString(),
               ),
-              'userName': lastUserName,
+              'userName': (map['pelapor'] ?? map['userName'] ?? 'Arsip Lokal').toString(),
               'wilayah': map['lokasi'] ?? 'Garut',
               'tanggal': map['tanggal'] ?? '20 Oktober 2026',
               'waktu': '09:00',
@@ -323,6 +320,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
         (report['category_name'] ?? report['jenis'] ?? 'Penyuluhan')
             .toString(),
       ),
+      'jenis': report['jenis'] ?? report['category_name'] ?? 'Laporan Kegiatan',
       'userName': report['pelapor'] ?? report['user']?['name'] ?? 'Pengguna',
       'wilayah': report['lokasi'] ?? report['location'] ?? '-',
       'tanggal': report['tanggal'] ?? report['activity_date'] ?? '-',
@@ -330,6 +328,30 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
       'status': report['status'] ?? 'Draft',
       'statusApi': report['statusApi'] ?? report['status'],
       'deskripsi': report['isi'] ?? report['description'] ?? '',
+      'foto': report['foto'] ?? report['photo_url'],
+      'photos': report['photos'],
+      'latitude': report['latitude'],
+      'longitude': report['longitude'],
+      'alamatGeolokasi': report['alamatGeolokasi'] ?? report['alamat_geolokasi'],
+      'report_type': report['report_type'],
+      'monitoring_data': report['monitoring_data'],
+      'dynamic_data': report['dynamic_data'],
+      'activity_name': report['activity_name'],
+      'monitoring_period': report['monitoring_period'],
+      'officer_name': report['officer_name'],
+      'target_value': report['target_value'],
+      'target_unit': report['target_unit'],
+      'target_period': report['target_period'],
+      'actual_value': report['actual_value'],
+      'achievement_percentage': report['achievement_percentage'],
+      'remaining_target': report['remaining_target'],
+      'achievement_status': report['achievement_status'],
+      'field_facts': report['field_facts'],
+      'obstacles': report['obstacles'],
+      'failure_causes': report['failure_causes'],
+      'recommendations': report['recommendations'],
+      'follow_up_plan': report['follow_up_plan'],
+      'next_target_date': report['next_target_date'],
     };
   }
 
@@ -692,9 +714,10 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
                       showReportDownloadSheet(
                         context,
                         laporan: {
-                        'id': item['serverId'] ?? item['id'],
+                          ...item,
+                          'id': item['serverId'] ?? item['id'],
                           'judul': item['judul'],
-                          'jenis': 'Laporan ${item['kategori'] ?? 'Penyuluhan'}',
+                          'jenis': item['jenis'] ?? 'Laporan ${item['kategori'] ?? 'Penyuluhan'}',
                           'pelapor': item['userName'] ?? 'Penyuluh Kehutanan',
                           'userName': item['userName'] ?? 'Penyuluh Kehutanan',
                           'tanggal': item['tanggal'] ?? '-',

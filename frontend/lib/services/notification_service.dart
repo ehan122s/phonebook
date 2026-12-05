@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/api_constants.dart';
 import '../constants/jadwal_constants.dart';
 import 'connectivity_service.dart';
+import 'jadwal_service.dart';
 import 'whatsapp_reminder_service.dart';
 
 /// Service terpusat untuk:
@@ -687,9 +688,35 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
   // PENJADWALAN REMINDER OTOMATIS (TIMEZONE LOKAL PERANGKAT / ASIA/JAKARTA)
   // ===========================================================================
 
+  /// Membersihkan seluruh cache notifikasi & timer pengingat saat logout/ganti akun
+  Future<void> resetForAccountSwitch() async {
+    for (final timer in _exactReminderTimers.values) {
+      timer.cancel();
+    }
+    _exactReminderTimers.clear();
+    _scheduledSignaturesById.clear();
+    _notifications.clear();
+    _deletedNotificationIds.clear();
+    _readNotificationIds.clear();
+    _triggeredReminderSignatures.clear();
+    _lastClearedAt = null;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await _nativeChannel.invokeMethod('cancelAllReminders');
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  Future<String> _getTriggeredRemindersStorageKey() async {
+    final scope = await _getUserScopeKey();
+    return '${_triggeredRemindersKey}_$scope';
+  }
+
   Future<void> _loadTriggeredSignatures() async {
     final prefs = await SharedPreferences.getInstance();
-    final list = prefs.getStringList(_triggeredRemindersKey) ?? [];
+    final scopedKey = await _getTriggeredRemindersStorageKey();
+    final list = prefs.getStringList(scopedKey) ?? [];
     _triggeredReminderSignatures
       ..clear()
       ..addAll(list);
@@ -697,8 +724,9 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _saveTriggeredSignatures() async {
     final prefs = await SharedPreferences.getInstance();
+    final scopedKey = await _getTriggeredRemindersStorageKey();
     await prefs.setStringList(
-      _triggeredRemindersKey,
+      scopedKey,
       _triggeredReminderSignatures.toList(),
     );
   }
@@ -719,14 +747,10 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> syncScheduledRemindersFromStorage() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_jadwalStorageKey);
-    if (raw == null || raw.isEmpty) return;
+    final items = await JadwalService.getLocalCachedSchedules();
+    if (items.isEmpty) return;
 
     try {
-      final List<dynamic> decoded = jsonDecode(raw);
-      final items =
-          decoded.map((e) => Map<String, dynamic>.from(e)).toList();
       await rescheduleAllFromList(items);
     } catch (_) {}
   }
@@ -789,18 +813,18 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     final reminderMinutes =
         int.tryParse((item['reminderMinutes'] ?? 10).toString()) ?? 10;
 
-    final scheduleLocal = DateTime(
+    final scheduleWib = DateTime(
       date.year,
       date.month,
       date.day,
       hour,
       minute,
     );
-    final reminderTriggerLocal =
-        scheduleLocal.subtract(Duration(minutes: reminderMinutes));
-    final nowLocal = DateTime.now();
+    final reminderTriggerWib =
+        scheduleWib.subtract(Duration(minutes: reminderMinutes));
+    final nowWib = JadwalDateUtils.nowWib();
 
-    if (nowLocal.isAfter(scheduleLocal.add(const Duration(minutes: 2)))) {
+    if (nowWib.isAfter(scheduleWib.add(const Duration(minutes: 2)))) {
       return;
     }
 
@@ -815,10 +839,16 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     final notifBody =
         'Kegiatan "$title" akan dimulai pukul $timeStr WIB ($reminderMinutes menit lagi) di $location.';
 
-    final triggerEpochMillis = reminderTriggerLocal.millisecondsSinceEpoch;
-    final nowEpochMillis = nowLocal.millisecondsSinceEpoch;
+    final triggerEpochMillis = JadwalDateUtils.wibToEpochMillis(
+      reminderTriggerWib.year,
+      reminderTriggerWib.month,
+      reminderTriggerWib.day,
+      reminderTriggerWib.hour,
+      reminderTriggerWib.minute,
+    );
+    final nowEpochMillis = DateTime.now().toUtc().millisecondsSinceEpoch;
 
-    final delay = reminderTriggerLocal.difference(nowLocal);
+    final delay = reminderTriggerWib.difference(nowWib);
 
     if (delay > Duration.zero) {
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -881,7 +911,8 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_jadwalStorageKey);
+    final scopedJadwalKey = await JadwalService.getScopedStorageKey();
+    final raw = prefs.getString(scopedJadwalKey) ?? prefs.getString(_jadwalStorageKey);
     if (raw == null || raw.isEmpty) return;
 
     List<Map<String, dynamic>> items = [];
@@ -892,7 +923,7 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
 
-    final nowLocal = DateTime.now();
+    final nowWib = JadwalDateUtils.nowWib();
     bool storageUpdated = false;
 
     for (final item in items) {
@@ -918,14 +949,14 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
       final reminderMinutes =
           int.tryParse((item['reminderMinutes'] ?? 10).toString()) ?? 10;
 
-      final scheduleLocal =
+      final scheduleWib =
           DateTime(date.year, date.month, date.day, hour, minute);
-      final reminderTriggerLocal =
-          scheduleLocal.subtract(Duration(minutes: reminderMinutes));
+      final reminderTriggerWib =
+          scheduleWib.subtract(Duration(minutes: reminderMinutes));
 
       final bool firedInNative = nativeTriggeredSigs.contains(sig);
-      final bool isTimeReached = !nowLocal.isBefore(reminderTriggerLocal) &&
-          !nowLocal.isAfter(scheduleLocal.add(const Duration(minutes: 5)));
+      final bool isTimeReached = !nowWib.isBefore(reminderTriggerWib) &&
+          !nowWib.isAfter(scheduleWib.add(const Duration(minutes: 5)));
 
       if (firedInNative || isTimeReached) {
         final reminderTimeStr =
@@ -936,12 +967,12 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
           triggeredByNativeAlready: firedInNative,
         );
         item['reminderTriggered'] = true;
-        item['reminderTriggeredAt'] = nowLocal.toIso8601String();
+        item['reminderTriggeredAt'] = nowWib.toIso8601String();
         storageUpdated = true;
       } else {
         final id = (item['id'] ?? '').toString();
         if (id.isNotEmpty &&
-            nowLocal.isBefore(reminderTriggerLocal) &&
+            nowWib.isBefore(reminderTriggerWib) &&
             !(_exactReminderTimers[id]?.isActive ?? false)) {
           await scheduleReminderForItem(item);
         }
@@ -949,7 +980,7 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     if (storageUpdated) {
-      await prefs.setString(_jadwalStorageKey, jsonEncode(items));
+      await prefs.setString(scopedJadwalKey, jsonEncode(items));
       notifyListeners();
     }
   }
@@ -975,11 +1006,12 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     final location = (item['lokasi'] ?? item['location'] ?? '-').toString();
     final reminderMinutes =
         int.tryParse((item['reminderMinutes'] ?? 10).toString()) ?? 10;
-    final nowLocal = DateTime.now();
+    final nowWib = JadwalDateUtils.nowWib();
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_jadwalStorageKey);
+      final scopedJadwalKey = await JadwalService.getScopedStorageKey();
+      final raw = prefs.getString(scopedJadwalKey);
       if (raw != null && raw.isNotEmpty) {
         final List<dynamic> decoded = jsonDecode(raw);
         final list =
@@ -987,8 +1019,8 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
         final idx = list.indexWhere((e) => e['id'].toString() == id);
         if (idx >= 0) {
           list[idx]['reminderTriggered'] = true;
-          list[idx]['reminderTriggeredAt'] = nowLocal.toIso8601String();
-          await prefs.setString(_jadwalStorageKey, jsonEncode(list));
+          list[idx]['reminderTriggeredAt'] = nowWib.toIso8601String();
+          await prefs.setString(scopedJadwalKey, jsonEncode(list));
         }
       }
     } catch (_) {}

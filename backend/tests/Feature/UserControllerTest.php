@@ -73,15 +73,15 @@ class UserControllerTest extends TestCase
         ])->assertStatus(403)
             ->assertJson(['success' => false]);
 
-        // Google Check & Google Login juga harus menolak 403
+        // Endpoint legacy /google-check, /google-register, dan /google-login sudah dihapus demi keamanan
         $this->postJson('/api/google-check', [
             'email' => 'nonaktif@kehutanan.go.id',
-        ])->assertStatus(403);
+        ])->assertStatus(404);
 
         $this->postJson('/api/google-login', [
             'email' => 'nonaktif@kehutanan.go.id',
             'name' => 'Akun Nonaktif',
-        ])->assertStatus(403);
+        ])->assertStatus(404);
 
         // User dengan status 'aktif' (huruf kecil) di Supabase tetap bisa login (tidak dianggap nonaktif)
         $lowercaseActive = User::create([

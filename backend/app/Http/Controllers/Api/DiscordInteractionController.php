@@ -522,8 +522,8 @@ class DiscordInteractionController extends Controller
     }
 
     /**
-     * Endpoint REST API untuk trigger aksi ACC, TOLAK, atau SELESAI langsung
-     * (untuk pengujian dev / curl / integrasi eksternal).
+     * Endpoint REST API untuk trigger aksi ACC, TOLAK, atau SELESAI
+     * dengan otorisasi Admin atau HMAC signed link dari embed Discord.
      */
     public function triggerAction(Request $request, $id)
     {
@@ -536,23 +536,61 @@ class DiscordInteractionController extends Controller
                     'message' => 'Tiket laporan tidak ditemukan.',
                 ], 404);
             }
-            return response('<h2>⚠️ Tiket laporan tidak ditemukan.</h2>', 404, ['Content-Type' => 'text/html']);
+            return response('<h2>⚠️ Tiket laporan tidak ditemukan.</h2>', 404, ['Content-Type' => 'text/html; charset=UTF-8']);
         }
 
-        $action = strtolower($request->input('action') ?: ($request->query('action') ?: 'acc'));
-        $reason = $request->input('reason') ?: $request->query('reason');
-        $dev = $request->input('developer') ?: ($request->query('developer') ?: 'Tim Developer Phonebook');
+        $ticketCode = (string) ($ticket->ticket_code ?: ($ticket->ticket_number ?: "PB-2026-{$ticket->id}"));
+        $exp = (int) ($request->input('exp') ?? $request->query('exp') ?? 0);
+        $sig = (string) ($request->input('sig') ?? $request->query('sig') ?? '');
+
+        $authUser = \Illuminate\Support\Facades\Auth::guard('sanctum')->user();
+        $isAdmin = $authUser && strtolower(trim((string) ($authUser->role ?? ''))) === 'admin';
+        $hasValidSig = DiscordTicketService::verifyActionSignature($ticketCode, $exp, $sig)
+            || DiscordTicketService::verifyActionSignature((string) $id, $exp, $sig);
+
+        if (!$isAdmin && !$hasValidSig) {
+            if ($request->wantsJson() || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tanda tangan aksi tiket tidak valid atau sudah kedaluwarsa.',
+                ], 403);
+            }
+            return response(
+                '<h2>⛔ Tautan aksi tiket tidak valid atau sudah kedaluwarsa.</h2>',
+                403,
+                ['Content-Type' => 'text/html; charset=UTF-8']
+            );
+        }
+
+        $action = strtolower(trim((string) ($request->input('action') ?: ($request->query('action') ?: 'acc'))));
+        if (!in_array($action, ['acc', 'tolak', 'selesai'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Aksi tiket tidak valid.',
+            ], 422);
+        }
+
+        $reason = trim((string) ($request->input('reason') ?: $request->query('reason') ?: ''));
+        $dev = trim((string) ($request->input('developer') ?: ($request->query('developer') ?: ($isAdmin ? ($authUser->name ?? 'Administrator') : 'Tim Developer Phonebook'))));
+
+        $esc = fn (?string $val) => htmlspecialchars((string) ($val ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $safeCode = $esc($ticketCode);
+        $safeReporter = $esc($ticket->reporter_name);
+        $safeTitle = $esc($ticket->title);
+        $safeStatus = $esc($ticket->status);
+        $safeExp = $esc((string) $exp);
+        $safeSig = $esc($sig);
 
         // Jika dibuka dari browser via GET dan aksi adalah selesai tanpa reason, tampilkan form input reason
         if ($request->isMethod('GET') && !$request->wantsJson()) {
-            if ($action === 'selesai' && empty($reason)) {
+            if ($action === 'selesai' && $reason === '') {
                 $html = <<<HTML
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Selesaikan Tiket {$ticket->ticket_code}</title>
+    <title>Selesaikan Tiket {$safeCode}</title>
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F0F5F1; margin: 0; padding: 24px; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
         .card { background: #fff; border-radius: 16px; padding: 28px; max-width: 480px; width: 100%; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border-top: 6px solid #245C3A; }
@@ -566,27 +604,50 @@ class DiscordInteractionController extends Controller
 </head>
 <body>
     <div class="card">
-        <h2>Selesaikan Tiket #{$ticket->ticket_code}</h2>
+        <h2>Selesaikan Tiket #{$safeCode}</h2>
         <div class="info">
-            <strong>Pelapor:</strong> {$ticket->reporter_name}<br>
-            <strong>Judul:</strong> {$ticket->title}<br>
-            <strong>Status Saat Ini:</strong> {$ticket->status}
+            <strong>Pelapor:</strong> {$safeReporter}<br>
+            <strong>Judul:</strong> {$safeTitle}<br>
+            <strong>Status Saat Ini:</strong> {$safeStatus}
         </div>
         <form method="POST">
             <input type="hidden" name="action" value="selesai">
+            <input type="hidden" name="exp" value="{$safeExp}">
+            <input type="hidden" name="sig" value="{$safeSig}">
             <label for="reason">Alasan / Penjelasan Penyelesaian (Wajib):</label>
-            <textarea name="reason" id="reason" required placeholder="Contoh: Masalah gagal mengunduh laporan telah diperbaiki. Silakan perbarui aplikasi dan coba kembali."></textarea>
+            <textarea name="reason" id="reason" required minlength="5" placeholder="Contoh: Masalah gagal mengunduh laporan telah diperbaiki. Silakan perbarui aplikasi dan coba kembali."></textarea>
             <button type="submit">✅ Simpan & Selesaikan Tiket</button>
         </form>
     </div>
 </body>
 </html>
 HTML;
-                return response($html, 200, ['Content-Type' => 'text/html']);
+                return response($html, 200, ['Content-Type' => 'text/html; charset=UTF-8']);
             }
         }
 
+        $statusUpper = strtoupper((string) ($ticket->status ?? ''));
+        if (in_array($statusUpper, ['SELESAI', 'DITOLAK', 'RESOLVED', 'REJECTED'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => "Tiket {$ticketCode} sudah ditutup dengan status {$ticket->status}.",
+            ], 409);
+        }
+
+        if (in_array($action, ['tolak', 'selesai'], true) && mb_strlen($reason) < 5) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Alasan penolakan/penyelesaian wajib diisi minimal 5 karakter.',
+            ], 422);
+        }
+
         if ($action === 'acc') {
+            if ($statusUpper === 'DITERIMA') {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Tiket {$ticketCode} sudah berstatus DITERIMA.",
+                ], 409);
+            }
             $ticket->status = 'DITERIMA';
             $ticket->handled_by = $dev;
             $ticket->approved_at = Carbon::now('Asia/Jakarta');
@@ -596,33 +657,33 @@ HTML;
         } elseif ($action === 'tolak') {
             $ticket->status = 'DITOLAK';
             $ticket->handled_by = $dev;
-            $ticket->rejection_reason = $reason ?: 'Laporan belum dapat diproses.';
+            $ticket->rejection_reason = $reason;
             $ticket->save();
             TicketNotificationService::createAppNotification($ticket, 'tolak', $reason);
         } elseif ($action === 'selesai') {
             $ticket->status = 'SELESAI';
             $ticket->handled_by = $dev;
-            $ticket->resolution_reason = $reason ?: 'Masalah telah diselesaikan oleh tim developer.';
+            $ticket->resolution_reason = $reason;
             $ticket->resolved_at = Carbon::now('Asia/Jakarta');
             $ticket->save();
             TicketNotificationService::createAppNotification($ticket, 'selesai', $reason);
         }
 
         // Kirim WhatsApp notifikasi via Fonnte
-        $waResult = TicketNotificationService::sendWhatsAppUpdate($ticket, $action, $reason);
+        $waResult = TicketNotificationService::sendWhatsAppUpdate($ticket, $action, $reason ?: null);
 
         // Update pesan Discord jika ada message_id
         DiscordTicketService::updateDiscordMessage($ticket);
 
         if (!$request->wantsJson() && !$request->ajax()) {
-            $statusLabel = $ticket->status;
+            $statusLabel = $esc($ticket->status);
             $html = <<<HTML
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tiket {$ticket->ticket_code} Berhasil Diperbarui</title>
+    <title>Tiket {$safeCode} Berhasil Diperbarui</title>
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F0F5F1; margin: 0; padding: 24px; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
         .card { background: #fff; border-radius: 16px; padding: 32px; max-width: 440px; width: 100%; text-align: center; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border-top: 6px solid #245C3A; }
@@ -636,13 +697,13 @@ HTML;
     <div class="card">
         <div class="icon">✅</div>
         <h2>Aksi Berhasil!</h2>
-        <div class="badge">Tiket #{$ticket->ticket_code}</div>
+        <div class="badge">Tiket #{$safeCode}</div>
         <p>Status berhasil diperbarui menjadi <strong>{$statusLabel}</strong>.<br>Notifikasi WhatsApp dan aplikasi pengguna telah otomatis dikirimkan.</p>
     </div>
 </body>
 </html>
 HTML;
-            return response($html, 200, ['Content-Type' => 'text/html']);
+            return response($html, 200, ['Content-Type' => 'text/html; charset=UTF-8']);
         }
 
         return response()->json([

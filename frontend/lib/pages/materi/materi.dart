@@ -15,6 +15,7 @@ import '../../constants/api_constants.dart';
 import '../../services/material_download_service.dart';
 import '../../services/notification_service.dart';
 import '../profil/profil.dart';
+import 'material_preview_page.dart';
 
 class MateriPage extends StatefulWidget {
   final String? initialMaterialId;
@@ -1640,11 +1641,13 @@ class _MateriPageState extends State<MateriPage> {
 
   String _resolvePreviewUrl(Map<String, dynamic> material) {
     final rawDrive = (material['drive_url'] ?? '').toString().trim();
+    final rawSignedPreview = (material['preview_url'] ?? '').toString().trim();
     final rawPath = (material['file_path'] ?? '').toString().trim();
     final rawDownload = (material['download_url'] ?? '').toString().trim();
     final id = (material['id'] ?? '').toString().trim();
 
     if (rawDrive.startsWith('http')) return rawDrive;
+    if (rawSignedPreview.startsWith('http')) return rawSignedPreview;
     if (rawPath.startsWith('http')) return rawPath;
 
     if (id.isNotEmpty && !id.startsWith('MAT-') && int.tryParse(id) != null) {
@@ -1686,10 +1689,31 @@ class _MateriPageState extends State<MateriPage> {
   }
 
   /// Membuka mode preview langsung tanpa memaksa download ke penyimpanan perangkat.
+  /// Di APK Mobile/Desktop: membuka halaman viewer in-app (`MaterialPreviewPage`).
+  /// Di Web: menggunakan tab browser inline yang ringan untuk PDF & Office.
   Future<void> _handlePreviewMaterial(Map<String, dynamic> material) async {
     final ext = _resolveMaterialExtension(material);
     final previewUrl = _resolvePreviewUrl(material);
     final dataUri = (material['file_data_uri'] ?? '').toString().trim();
+
+    if (!kIsWeb &&
+        (previewUrl.isNotEmpty ||
+            dataUri.isNotEmpty ||
+            {'jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf', 'txt', 'md', 'csv', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'}
+                .contains(ext))) {
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => MaterialPreviewPage(
+            material: material,
+            ext: ext,
+            previewUrl: previewUrl,
+            onDownload: () => _handleDownloadMaterial(material),
+          ),
+        ),
+      );
+      return;
+    }
 
     if ({'jpg', 'jpeg', 'png', 'webp', 'gif'}.contains(ext)) {
       if (!mounted) return;

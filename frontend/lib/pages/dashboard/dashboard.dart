@@ -100,9 +100,12 @@ class _DashboardPageState extends State<DashboardPage> {
           .toLowerCase();
 
       // Reset cache jika akun pengguna yang login berbeda dari sesi sebelumnya
-      if (currentUserId.isNotEmpty &&
+      final currentAccountKey = currentUserEmail.isNotEmpty
+          ? currentUserEmail
+          : (currentUserId.isNotEmpty ? 'uid_$currentUserId' : '');
+      if (currentAccountKey.isNotEmpty &&
           _staticUserId != null &&
-          _staticUserId != currentUserId) {
+          _staticUserId != currentAccountKey) {
         clearStaticCache();
         _reports = [];
         _schedules = [];
@@ -186,14 +189,18 @@ class _DashboardPageState extends State<DashboardPage> {
       }
 
       try {
-        final localReports =
-            await OfflineDatabase.instance.getAllLocalReports();
+        final localReports = await OfflineDatabase.instance.getAllLocalReports(
+          accountKey: currentAccountKey,
+        );
         for (final item in localReports) {
           addReportItemToList(item, localCombinedReports);
         }
       } catch (_) {}
 
-      final rawDrafts = prefs.getString('phonebook_laporan_drafts_v1');
+      final draftStorageKey = currentAccountKey.isNotEmpty
+          ? 'phonebook_laporan_drafts_v2_$currentAccountKey'
+          : 'phonebook_laporan_drafts_v2_guest';
+      final rawDrafts = prefs.getString(draftStorageKey);
       if (rawDrafts != null && rawDrafts.isNotEmpty) {
         try {
           final List<dynamic> draftList = jsonDecode(rawDrafts);
@@ -208,8 +215,8 @@ class _DashboardPageState extends State<DashboardPage> {
         } catch (_) {}
       }
 
-      // Check if LaporanService already has cached reports in memory
-      final cachedApiReports = LaporanService.getCachedReports();
+      // Check if LaporanService already has cached reports in memory for active token
+      final cachedApiReports = LaporanService.getCachedReports(token: token);
       if (cachedApiReports != null) {
         for (final item in cachedApiReports) {
           addReportItemToList(item, localCombinedReports);

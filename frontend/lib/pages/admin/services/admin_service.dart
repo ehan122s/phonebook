@@ -6,6 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../constants/api_constants.dart';
 import '../../../services/google_auth_service.dart';
+import '../../../services/laporan_service.dart';
+import '../../../services/notification_service.dart';
+import '../../dashboard/dashboard.dart';
+import '../../login/login.dart';
 
 class AdminApiResult<T> {
   final bool success;
@@ -164,6 +168,7 @@ class AdminService {
         'name': user['name'],
         'email': user['email'],
         'nip': user['nip'] == '-' ? '' : user['nip'],
+        'jabatan': user['jabatan'] == '-' ? '' : (user['jabatan'] ?? ''),
         'whatsapp': user['whatsapp'] == '-' ? '' : user['whatsapp'],
         'wilayah': user['wilayah'],
         'role': user['role'],
@@ -359,7 +364,8 @@ class AdminService {
 
     if (token.isNotEmpty &&
         !token.startsWith('offline_') &&
-        !token.startsWith('google_session_')) {
+        !token.startsWith('google_session_') &&
+        !token.startsWith('google_reg_')) {
       try {
         await http
             .post(
@@ -372,22 +378,9 @@ class AdminService {
 
     await GoogleAuthService.signOut();
 
-    const sessionKeys = [
-      'token',
-      'name',
-      'email',
-      'role',
-      'login_method',
-      'profil_nama',
-      'profil_nip',
-      'profil_jabatan',
-      'profil_wilayah',
-      'profil_email_nip',
-      'profil_whatsapp',
-      'profil_avatar',
-    ];
-    for (final key in sessionKeys) {
-      await prefs.remove(key);
-    }
+    DashboardPage.clearStaticCache();
+    LaporanService.clearCache();
+    await clearAuthSessionKeys(prefs);
+    await NotificationService.instance.resetForAccountSwitch();
   }
 }

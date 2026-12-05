@@ -1665,12 +1665,12 @@ Future<void> showReportForm(
                                                   Icons.edit_note_outlined,
                                               maxLines: maxLines,
                                               keyboardType: keyboardType,
+                                              validator: validator,
                                               onChanged: onChanged,
                                             );
                                           },
                                         )
-                                      else if (existing == null &&
-                                          templateFields.isNotEmpty) ...[
+                                      else if (templateFields.isNotEmpty) ...[
                                         ...List.generate(templateFields.length, (
                                           index,
                                         ) {
@@ -7068,6 +7068,7 @@ class _SpaciousLabeledField extends StatelessWidget {
     required this.icon,
     this.maxLines = 1,
     this.onChanged,
+    this.validator,
     this.suffixWidget,
     this.keyboardType,
     this.helperText,
@@ -7079,6 +7080,7 @@ class _SpaciousLabeledField extends StatelessWidget {
   final IconData icon;
   final int maxLines;
   final ValueChanged<String>? onChanged;
+  final String? Function(String?)? validator;
   final Widget? suffixWidget;
   final TextInputType? keyboardType;
   final String? helperText;
@@ -7118,11 +7120,15 @@ class _SpaciousLabeledField extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 7),
-        TextField(
+        TextFormField(
           controller: controller,
           maxLines: maxLines,
           keyboardType: keyboardType,
           onChanged: onChanged,
+          validator: validator,
+          autovalidateMode: validator != null
+              ? AutovalidateMode.onUserInteraction
+              : AutovalidateMode.disabled,
           style: TextStyle(
             fontSize: 14,
             color: isDark ? Colors.white : Colors.black87,

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\SupabaseOrSanctumAuth;
 use App\Models\AppNotification;
 use App\Models\Material;
 use App\Models\User;
@@ -63,6 +64,61 @@ class MaterialController extends Controller
     private function isExternalUrl(?string $path): bool
     {
         return is_string($path) && preg_match('/^https?:\/\//i', trim($path)) === 1;
+    }
+
+    private function isAllowedDriveUrl(?string $url): bool
+    {
+        if (!is_string($url)) {
+            return false;
+        }
+        $trimmed = trim($url);
+        if (!filter_var($trimmed, FILTER_VALIDATE_URL)) {
+            return false;
+        }
+        $parts = parse_url($trimmed);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
+            return false;
+        }
+
+        return $host === 'drive.google.com' ||
+            str_ends_with($host, '.drive.google.com') ||
+            $host === 'docs.google.com' ||
+            str_ends_with($host, '.docs.google.com');
+    }
+
+    private function isSafeMaterialStoragePath(string $path): bool
+    {
+        $normalized = ltrim(str_replace('\\', '/', trim($path)), '/');
+        if ($normalized === '' || str_contains($normalized, '..')) {
+            return false;
+        }
+        return str_starts_with($normalized, 'materials/');
+    }
+
+    private function authorizeMaterialAccess(Request $request): ?\Illuminate\Http\JsonResponse
+    {
+        if ($request->hasValidSignature()) {
+            return null;
+        }
+
+        $user = SupabaseOrSanctumAuth::resolveUserFromRequest($request);
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sesi login tidak valid. Silakan login kembali.',
+            ], 401);
+        }
+
+        if (in_array(strtolower(trim((string) ($user->status ?? 'aktif'))), ['nonaktif', 'inactive'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akun Anda dinonaktifkan.',
+            ], 403);
+        }
+
+        return null;
     }
 
     private function resolveMaterialMime(UploadedFile $file, string $binary, string $ext): string
@@ -268,6 +324,13 @@ class MaterialController extends Controller
             return redirect($filePath);
         }
 
+        if (!$this->isSafeMaterialStoragePath($filePath)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Path berkas materi tidak valid.',
+            ], 403);
+        }
+
         if ($filePath !== '' && $this->supabaseStorage->isConfigured()) {
             try {
                 $downloaded = $this->supabaseStorage->download($this->resolveBucket(), $filePath);
@@ -328,8 +391,12 @@ class MaterialController extends Controller
     /**
      * Serve material inline for browser/app preview.
      */
-    public function preview($id)
+    public function preview(Request $request, $id)
     {
+        if ($denied = $this->authorizeMaterialAccess($request)) {
+            return $denied;
+        }
+
         $material = Material::find($id);
 
         if (!$material) {
@@ -347,6 +414,10 @@ class MaterialController extends Controller
      */
     public function download(Request $request, $id)
     {
+        if ($denied = $this->authorizeMaterialAccess($request)) {
+            return $denied;
+        }
+
         $material = Material::find($id);
 
         if (!$material) {
@@ -380,31 +451,22 @@ class MaterialController extends Controller
             'description' => 'nullable|string',
             'file_type' => 'nullable|string|max:50',
             'file_name' => 'nullable|string|max:255',
-            'file_path' => 'nullable|string',
-            'drive_url' => 'nullable|string',
+            'drive_url' => 'nullable|string|max:2000',
             'file' => 'nullable|file|max:20480',
-            'uploader_name' => 'nullable|string|max:255',
-            'uploader_role' => 'nullable|string|max:50',
         ]);
 
         if (
             !$request->hasFile('file') &&
-            !$request->filled('drive_url') &&
-            !$request->filled('file_path')
+            !$request->filled('drive_url')
         ) {
             throw ValidationException::withMessages([
                 'file' => ['Silakan unggah berkas materi atau masukkan tautan Google Drive.'],
             ]);
         }
 
-        // Determine uploader name and role
-        $uploaderName = !empty($validated['uploader_name'])
-            ? $validated['uploader_name']
-            : ($user->name ?: 'Penyuluh Kehutanan');
-
-        $uploaderRole = !empty($validated['uploader_role'])
-            ? $validated['uploader_role']
-            : ($user->role ?: 'user');
+        // Gunakan identitas resmi akun yang sedang login (cegah spoofing)
+        $uploaderName = $user->name ?: 'Penyuluh Kehutanan';
+        $uploaderRole = $user->role ?: 'user';
 
         $filePath = '';
         $fileName = $validated['file_name'] ?? ($validated['title'] . '.pdf');
@@ -421,19 +483,17 @@ class MaterialController extends Controller
             } catch (\Throwable $e) {
                 return response()->json([
                     'success' => false,
-                    'message' => $e->getMessage() ?: 'Gagal mengunggah berkas materi ke penyimpanan.',
+                    'message' => 'Gagal mengunggah berkas materi ke penyimpanan.',
                 ], 502);
             }
         } elseif ($request->filled('drive_url')) {
             $driveUrl = trim((string) $request->input('drive_url'));
-            if (!$this->isExternalUrl($driveUrl)) {
+            if (!$this->isAllowedDriveUrl($driveUrl)) {
                 throw ValidationException::withMessages([
-                    'drive_url' => ['Tautan Google Drive harus diawali http:// atau https://.'],
+                    'drive_url' => ['Tautan harus berupa URL resmi Google Drive (drive.google.com / docs.google.com).'],
                 ]);
             }
             $filePath = $driveUrl;
-        } elseif ($request->filled('file_path')) {
-            $filePath = trim((string) $request->input('file_path'));
         }
 
         $material = Material::create([
