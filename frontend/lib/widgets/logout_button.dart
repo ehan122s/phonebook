@@ -194,14 +194,15 @@ class LogoutButton extends StatelessWidget {
 
     return SizedBox(
       width: double.infinity,
+      height: 42,
       child: ElevatedButton.icon(
         onPressed: () => logout(context),
-        icon: const Icon(Icons.logout_rounded, size: 20),
+        icon: const Icon(Icons.logout_rounded, size: 18),
         label: const Text(
           'Keluar dari Akun',
           style: TextStyle(
             fontWeight: FontWeight.w700,
-            fontSize: 14,
+            fontSize: 13,
           ),
         ),
         style: ElevatedButton.styleFrom(
@@ -212,9 +213,9 @@ class LogoutButton extends StatelessWidget {
               ? const Color(0xFFEF9A9A)
               : const Color(0xFFC62828),
           elevation: 0,
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(12),
             side: BorderSide(
               color: isDark
                   ? const Color(0xFFEF9A9A).withValues(alpha: 0.25)

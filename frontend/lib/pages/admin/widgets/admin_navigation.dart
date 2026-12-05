@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../services/app_settings_service.dart';
 import '../admin_theme.dart';
 
 class AdminSidebar extends StatelessWidget {
@@ -221,14 +222,15 @@ class AdminSidebar extends StatelessWidget {
           const SizedBox(height: 8),
           InkWell(
             onTap: onLogout,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
                 color: t.isDark
                     ? const Color(0xFF331E1E)
                     : const Color(0xFFFDECEA),
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                   color: const Color(0xFFD32F2F).withValues(alpha: 0.3),
                 ),
@@ -238,16 +240,20 @@ class AdminSidebar extends StatelessWidget {
                 children: [
                   Icon(
                     Icons.logout_rounded,
-                    size: 19,
+                    size: 18,
                     color: Color(0xFFD32F2F),
                   ),
                   SizedBox(width: 8),
-                  Text(
-                    'Keluar Panel Admin',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFFD32F2F),
+                  Flexible(
+                    child: Text(
+                      'Keluar Panel Admin',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFD32F2F),
+                      ),
                     ),
                   ),
                 ],
@@ -378,20 +384,24 @@ class AdminMobileBottomNav extends StatelessWidget {
 
 class AdminTopProfileHeader extends StatelessWidget {
   final bool isWideScreen;
+  final bool isSidebarVisible;
   final int selectedMenu;
   final String title;
   final String adminName;
   final bool isSyncing;
+  final VoidCallback onToggleSidebar;
   final VoidCallback onBackHome;
   final VoidCallback onRefresh;
 
   const AdminTopProfileHeader({
     super.key,
     required this.isWideScreen,
+    required this.isSidebarVisible,
     required this.selectedMenu,
     required this.title,
     required this.adminName,
     required this.isSyncing,
+    required this.onToggleSidebar,
     required this.onBackHome,
     required this.onRefresh,
   });
@@ -403,14 +413,28 @@ class AdminTopProfileHeader extends StatelessWidget {
       bottom: false,
       child: Container(
         height: 64,
-        padding: EdgeInsets.symmetric(horizontal: isWideScreen ? 26 : 14),
+        padding: EdgeInsets.symmetric(horizontal: isWideScreen ? 20 : 12),
         decoration: BoxDecoration(
           color: t.cardBg,
           border: Border(bottom: BorderSide(color: t.borderColor, width: 1)),
         ),
         child: Row(
           children: [
-            if (!isWideScreen) ...[
+            if (isWideScreen) ...[
+              IconButton(
+                tooltip: isSidebarVisible
+                    ? 'Sembunyikan Sidebar'
+                    : 'Tampilkan Sidebar',
+                onPressed: onToggleSidebar,
+                icon: Icon(
+                  isSidebarVisible
+                      ? Icons.menu_open_rounded
+                      : Icons.menu_rounded,
+                  color: t.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 4),
+            ] else ...[
               Builder(
                 builder: (ctx) => IconButton(
                   tooltip: 'Buka menu Admin, termasuk Materi dan Data KTH',
@@ -460,8 +484,9 @@ class AdminTopProfileHeader extends StatelessWidget {
                     ),
             ),
             if (isWideScreen) ...[
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               Container(
+                constraints: const BoxConstraints(maxWidth: 200),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 6,
@@ -475,7 +500,7 @@ class AdminTopProfileHeader extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     CircleAvatar(
-                      radius: 14,
+                      radius: 13,
                       backgroundColor: AdminTheme.kPrimary,
                       child: Text(
                         adminName.isNotEmpty ? adminName[0].toUpperCase() : 'A',
@@ -487,18 +512,48 @@ class AdminTopProfileHeader extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      adminName,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: t.textPrimary,
+                    Flexible(
+                      child: Text(
+                        adminName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: t.textPrimary,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
             ],
+            const SizedBox(width: 4),
+            ListenableBuilder(
+              listenable: AppSettingsService.instance,
+              builder: (context, _) {
+                final isDark = Theme.of(context).brightness == Brightness.dark;
+                return IconButton(
+                  tooltip: isDark
+                      ? 'Ganti ke Mode Terang'
+                      : 'Ganti ke Mode Gelap',
+                  onPressed: () {
+                    AppSettingsService.instance.setTheme(
+                      isDark ? 'Terang' : 'Gelap',
+                    );
+                  },
+                  style: IconButton.styleFrom(
+                    backgroundColor: t.softGreenBg,
+                    foregroundColor: t.primaryAccent,
+                    side: BorderSide(color: t.borderColor),
+                  ),
+                  icon: Icon(
+                    isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                    size: 20,
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),

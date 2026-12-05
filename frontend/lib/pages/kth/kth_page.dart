@@ -243,41 +243,38 @@ class _KthPageState extends State<KthPage> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _searchCtrl,
-                          onChanged: _onSearchChanged,
-                          decoration: InputDecoration(
-                            hintText:
-                                'Cari nama KTH, kode, ketua, atau desa...',
-                            prefixIcon: const Icon(Icons.search_rounded),
-                            suffixIcon: _searchCtrl.text.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear_rounded),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      _loadData(query: '');
-                                    },
-                                  )
-                                : null,
-                            filled: true,
-                            fillColor: cardBg,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: BorderSide(color: borderCol),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: BorderSide(color: borderCol),
-                            ),
-                            isDense: true,
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final searchField = TextField(
+                        controller: _searchCtrl,
+                        onChanged: _onSearchChanged,
+                        decoration: InputDecoration(
+                          hintText:
+                              'Cari nama KTH, kode, ketua, atau desa...',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: _searchCtrl.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear_rounded),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    _loadData(query: '');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: cardBg,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: borderCol),
                           ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: borderCol),
+                          ),
+                          isDense: true,
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      ElevatedButton.icon(
+                      );
+                      final addButton = ElevatedButton.icon(
                         onPressed: _openCreateKth,
                         icon: const Icon(Icons.add_rounded, size: 20),
                         label: const Text('Tambah'),
@@ -285,15 +282,33 @@ class _KthPageState extends State<KthPage> {
                           backgroundColor: _primary,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
+                            horizontal: 14,
                             vertical: 14,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                      ),
-                    ],
+                      );
+
+                      if (constraints.maxWidth < 340) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            searchField,
+                            const SizedBox(height: 8),
+                            addButton,
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: searchField),
+                          const SizedBox(width: 10),
+                          addButton,
+                        ],
+                      );
+                    },
                   ),
                   if (_pendingCount > 0) ...[
                     const SizedBox(height: 12),

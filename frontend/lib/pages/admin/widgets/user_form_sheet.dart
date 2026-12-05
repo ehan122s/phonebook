@@ -81,10 +81,8 @@ class _UserFormSheetContentState extends State<_UserFormSheetContent> {
       text: e?['wilayah'] ?? 'CDK Wilayah Garut',
     );
 
-    final rawRole = e?['role'] ?? 'Penyuluh';
-    _role = ['Penyuluh', 'Koordinator', 'Admin'].contains(rawRole)
-        ? rawRole
-        : (rawRole.toLowerCase() == 'admin' ? 'Admin' : 'Penyuluh');
+    final rawRole = (e?['role'] ?? 'user').trim().toLowerCase();
+    _role = rawRole == 'admin' ? 'Admin' : 'User';
 
     final rawStatus = e?['status'] ?? 'Aktif';
     _status = ['Aktif', 'Nonaktif'].contains(rawStatus) ? rawStatus : 'Aktif';
@@ -147,7 +145,7 @@ class _UserFormSheetContentState extends State<_UserFormSheetContent> {
       'wilayah': _wilayahCtrl.text.trim().isEmpty
           ? 'CDK Wilayah Garut'
           : _wilayahCtrl.text.trim(),
-      'role': _role,
+      'role': _role.toLowerCase(),
       'status': _status,
     };
 
@@ -384,12 +382,8 @@ class _UserFormSheetContentState extends State<_UserFormSheetContent> {
                         ),
                         items: const [
                           DropdownMenuItem(
-                            value: 'Penyuluh',
-                            child: Text('Penyuluh'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'Koordinator',
-                            child: Text('Koordinator'),
+                            value: 'User',
+                            child: Text('User'),
                           ),
                           DropdownMenuItem(
                             value: 'Admin',

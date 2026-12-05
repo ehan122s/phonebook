@@ -16,6 +16,8 @@ import '../../services/google_auth_service.dart';
 import '../../services/laporan_service.dart';
 import '../admin/admin_page.dart';
 import '../home/home.dart';
+import 'register.dart';
+import 'verify_email_page.dart';
 
 String get baseUrl => ApiConstants.baseUrl;
 
@@ -107,32 +109,8 @@ class _LoginPageState extends State<LoginPage> {
         lowerEmail.startsWith('admin@');
   }
 
-  Future<void> _clearPreviousSession(SharedPreferences prefs) async {
-    LaporanService.clearCache();
-    const staleKeys = [
-      'token',
-      'user_id',
-      'name',
-      'email',
-      'role',
-      'login_method',
-      'nip',
-      'jabatan',
-      'wilayah',
-      'whatsapp_number',
-      'avatar',
-      'profil_nama',
-      'profil_email',
-      'profil_nip',
-      'profil_jabatan',
-      'profil_wilayah',
-      'profil_whatsapp',
-      'profil_avatar',
-    ];
-    for (final key in staleKeys) {
-      await prefs.remove(key);
-    }
-  }
+  Future<void> _clearPreviousSession(SharedPreferences prefs) =>
+      clearAuthSessionKeys(prefs);
 
   Future<void> login() async {
     final inputEmail = emailController.text.trim();
@@ -275,6 +253,25 @@ class _LoginPageState extends State<LoginPage> {
           ),
           (route) => false,
         );
+      } else if (response.statusCode == 403 &&
+          data['requires_verification'] == true) {
+        final targetEmail =
+            (data['email'] ?? inputEmail).toString().trim().toLowerCase();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              (data['message'] ??
+                      'Email belum diverifikasi. Silakan masukkan kode verifikasi.')
+                  .toString(),
+            ),
+            backgroundColor: Colors.orange.shade800,
+          ),
+        );
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => VerifyEmailPage(email: targetEmail),
+          ),
+        );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -347,7 +344,7 @@ class _LoginPageState extends State<LoginPage> {
       backgroundColor: bgCol,
       body: Stack(
         children: [
-          const _SoftGreenDecoration(),
+          const SoftGreenDecoration(),
           SafeArea(
             child: Center(
               child: SingleChildScrollView(
@@ -403,6 +400,8 @@ class _LoginPageState extends State<LoginPage> {
           _buildOrDivider(isDark),
           const SizedBox(height: 24),
           _buildGoogleButton(isDark),
+          const SizedBox(height: 20),
+          _buildRegisterLink(isDark),
         ],
       ),
     );
@@ -530,41 +529,11 @@ class _LoginPageState extends State<LoginPage> {
     required bool isDark,
     Widget? suffix,
   }) {
-    OutlineInputBorder border(Color color, {double width = 1}) {
-      return OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: color, width: width),
-      );
-    }
-
-    final borderCol = isDark ? const Color(0xFF2E3D34) : kLightGreen;
-    final focusCol = isDark ? const Color(0xFF81C784) : kPrimaryGreen;
-
-    return InputDecoration(
-      labelText: label,
-      labelStyle: TextStyle(
-        fontSize: 15.5,
-        color: isDark ? Colors.white70 : kTextSecondary,
-      ),
-      floatingLabelStyle: TextStyle(
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        color: focusCol,
-      ),
-      prefixIcon: Icon(
-        icon,
-        color: isDark ? const Color(0xFF81C784) : kSecondaryGreen,
-        size: 24,
-      ),
-      suffixIcon: suffix,
-      filled: true,
-      fillColor: isDark ? const Color(0xFF243329) : Colors.white,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-      border: border(borderCol),
-      enabledBorder: border(borderCol),
-      focusedBorder: border(focusCol, width: 1.6),
-      errorBorder: border(Colors.red.shade300),
-      focusedErrorBorder: border(Colors.red.shade400, width: 1.4),
+    return buildSoftGreenInputDecoration(
+      label: label,
+      icon: icon,
+      isDark: isDark,
+      suffix: suffix,
     );
   }
 
@@ -744,10 +713,182 @@ class _LoginPageState extends State<LoginPage> {
       ),
     );
   }
+
+  Widget _buildRegisterLink(bool isDark) {
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          'Belum punya akun? ',
+          style: TextStyle(
+            fontSize: 15,
+            color: isDark ? Colors.white70 : kTextSecondary,
+          ),
+        ),
+        TextButton(
+          onPressed: (isLoading || isGoogleLoading)
+              ? null
+              : () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const RegisterPage()),
+                  );
+                },
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(
+            'Daftar',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: isDark ? const Color(0xFF81C784) : kPrimaryGreen,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
-class _SoftGreenDecoration extends StatelessWidget {
-  const _SoftGreenDecoration();
+Future<void> clearAuthSessionKeys(SharedPreferences prefs) async {
+  LaporanService.clearCache();
+  const staleKeys = [
+    'token',
+    'user_id',
+    'name',
+    'email',
+    'role',
+    'login_method',
+    'nip',
+    'jabatan',
+    'wilayah',
+    'whatsapp_number',
+    'avatar',
+    'profil_nama',
+    'profil_email',
+    'profil_nip',
+    'profil_jabatan',
+    'profil_wilayah',
+    'profil_whatsapp',
+    'profil_avatar',
+  ];
+  for (final key in staleKeys) {
+    await prefs.remove(key);
+  }
+}
+
+Future<void> saveAuthenticatedUserSession(
+  SharedPreferences prefs, {
+  required String token,
+  required Map<String, dynamic> userMap,
+  required String fallbackEmail,
+  String? fallbackName,
+  String? fallbackNip,
+  String? fallbackJabatan,
+  String? fallbackWilayah,
+  String? fallbackWhatsapp,
+}) async {
+  await clearAuthSessionKeys(prefs);
+
+  final userId = (userMap['id'] ?? '').toString().trim();
+  final userEmail =
+      (userMap['email'] ?? fallbackEmail).toString().trim().toLowerCase();
+  final rawName = (userMap['name'] ?? fallbackName ?? '').toString().trim();
+  final userName = rawName.isNotEmpty ? rawName : userEmail.split('@').first;
+  final userNip = (userMap['nip'] ?? fallbackNip ?? '').toString().trim();
+  final rawJabatan =
+      (userMap['jabatan'] ?? fallbackJabatan ?? '').toString().trim();
+  final userJabatan =
+      rawJabatan.isNotEmpty ? rawJabatan : 'Penyuluh Kehutanan';
+  final rawWilayah =
+      (userMap['wilayah'] ?? fallbackWilayah ?? '').toString().trim();
+  final userWilayah =
+      rawWilayah.isNotEmpty ? rawWilayah : 'CDK Wilayah Garut';
+  final userWhatsapp =
+      (userMap['whatsapp_number'] ?? fallbackWhatsapp ?? '').toString().trim();
+  final userAvatar = (userMap['avatar'] ?? '').toString().trim();
+
+  await prefs.setString('token', token);
+  if (userId.isNotEmpty) {
+    await prefs.setString('user_id', userId);
+  }
+  await prefs.setString('name', userName);
+  await prefs.setString('profil_nama', userName);
+  await prefs.setString('email', userEmail);
+  await prefs.setString('profil_email', userEmail);
+  await prefs.setString('role', 'user');
+  await prefs.setString('login_method', 'email');
+  await prefs.setString('nip', userNip);
+  await prefs.setString('profil_nip', userNip);
+  await prefs.setString('jabatan', userJabatan);
+  await prefs.setString('profil_jabatan', userJabatan);
+  await prefs.setString('wilayah', userWilayah);
+  await prefs.setString('profil_wilayah', userWilayah);
+  await prefs.setString('whatsapp_number', userWhatsapp);
+  await prefs.setString('profil_whatsapp', userWhatsapp);
+  await prefs.setString('avatar', userAvatar);
+  await prefs.setString('profil_avatar', userAvatar);
+}
+
+InputDecoration buildSoftGreenInputDecoration({
+  required String label,
+  required IconData icon,
+  required bool isDark,
+  String? hintText,
+  Widget? suffix,
+}) {
+  OutlineInputBorder border(Color color, {double width = 1}) {
+    return OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(color: color, width: width),
+    );
+  }
+
+  final borderCol = isDark ? const Color(0xFF2E3D34) : kLightGreen;
+  final focusCol = isDark ? const Color(0xFF81C784) : kPrimaryGreen;
+
+  return InputDecoration(
+    labelText: label,
+    hintText: hintText,
+    hintStyle: TextStyle(
+      fontSize: 14.5,
+      color: isDark ? Colors.white38 : kTextSecondary.withValues(alpha: 0.75),
+    ),
+    labelStyle: TextStyle(
+      fontSize: 15.5,
+      color: isDark ? Colors.white70 : kTextSecondary,
+    ),
+    floatingLabelStyle: TextStyle(
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+      color: focusCol,
+    ),
+    errorStyle: TextStyle(
+      fontSize: 13,
+      color: isDark ? const Color(0xFFFF8A80) : Colors.red.shade700,
+    ),
+    prefixIcon: Icon(
+      icon,
+      color: isDark ? const Color(0xFF81C784) : kSecondaryGreen,
+      size: 24,
+    ),
+    suffixIcon: suffix,
+    filled: true,
+    fillColor: isDark ? const Color(0xFF243329) : Colors.white,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+    border: border(borderCol),
+    enabledBorder: border(borderCol),
+    focusedBorder: border(focusCol, width: 1.6),
+    errorBorder: border(Colors.red.shade300),
+    focusedErrorBorder: border(Colors.red.shade400, width: 1.4),
+  );
+}
+
+class SoftGreenDecoration extends StatelessWidget {
+  const SoftGreenDecoration({super.key});
 
   @override
   Widget build(BuildContext context) {

@@ -1627,6 +1627,346 @@ class _MateriPageState extends State<MateriPage> {
     }
   }
 
+  String _resolveMaterialExtension(Map<String, dynamic> material) {
+    final fileName = (material['file_name'] ?? '').toString().trim().toLowerCase();
+    if (fileName.contains('.')) {
+      return fileName.split('.').last.trim();
+    }
+    return (material['type'] ?? material['file_type'] ?? 'pdf')
+        .toString()
+        .trim()
+        .toLowerCase();
+  }
+
+  String _resolvePreviewUrl(Map<String, dynamic> material) {
+    final rawDrive = (material['drive_url'] ?? '').toString().trim();
+    final rawPath = (material['file_path'] ?? '').toString().trim();
+    final rawDownload = (material['download_url'] ?? '').toString().trim();
+    final id = (material['id'] ?? '').toString().trim();
+
+    if (rawDrive.startsWith('http')) return rawDrive;
+    if (rawPath.startsWith('http')) return rawPath;
+
+    if (id.isNotEmpty && !id.startsWith('MAT-') && int.tryParse(id) != null) {
+      return ApiConstants.materialPreviewUrl(id);
+    }
+
+    if (rawDownload.startsWith('http')) {
+      final uri = Uri.tryParse(rawDownload);
+      if (uri != null) {
+        final mergedParams = Map<String, String>.from(uri.queryParameters)
+          ..['inline'] = '1';
+        return uri.replace(queryParameters: mergedParams).toString();
+      }
+      return rawDownload;
+    }
+
+    if (rawPath.isNotEmpty && !rawPath.startsWith('/')) {
+      return '${ApiConstants.baseUrl}/storage/$rawPath';
+    }
+    return '';
+  }
+
+  Future<void> _launchPreviewUri(Uri uri) async {
+    final mode = kIsWeb
+        ? LaunchMode.platformDefault
+        : LaunchMode.inAppBrowserView;
+    var launched = false;
+    try {
+      launched = await launchUrl(uri, mode: mode);
+    } catch (_) {
+      launched = false;
+    }
+    if (!launched) {
+      launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+    if (!launched) {
+      await launchUrl(uri);
+    }
+  }
+
+  /// Membuka mode preview langsung tanpa memaksa download ke penyimpanan perangkat.
+  Future<void> _handlePreviewMaterial(Map<String, dynamic> material) async {
+    final ext = _resolveMaterialExtension(material);
+    final previewUrl = _resolvePreviewUrl(material);
+    final dataUri = (material['file_data_uri'] ?? '').toString().trim();
+
+    if ({'jpg', 'jpeg', 'png', 'webp', 'gif'}.contains(ext)) {
+      if (!mounted) return;
+      _showImagePreviewDialog(material, previewUrl);
+      return;
+    }
+
+    if (ext == 'pdf') {
+      if (previewUrl.isNotEmpty) {
+        try {
+          await _launchPreviewUri(Uri.parse(previewUrl));
+          return;
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Gagal membuka pratinjau PDF: $e')),
+            );
+          }
+        }
+      } else if (dataUri.isNotEmpty) {
+        try {
+          await _launchPreviewUri(Uri.parse(dataUri));
+          return;
+        } catch (_) {}
+      }
+      if (mounted) _showDocumentReaderDialog(material);
+      return;
+    }
+
+    if ({'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'}.contains(ext)) {
+      if (!mounted) return;
+      _showOfficePreviewDialog(material, previewUrl);
+      return;
+    }
+
+    if (previewUrl.isNotEmpty && previewUrl.startsWith('http')) {
+      try {
+        await _launchPreviewUri(Uri.parse(previewUrl));
+        return;
+      } catch (_) {}
+    }
+
+    if (mounted) {
+      _showDocumentReaderDialog(material);
+    }
+  }
+
+  void _showImagePreviewDialog(
+    Map<String, dynamic> material,
+    String previewUrl,
+  ) {
+    final title = (material['title'] ?? 'Pratinjau Gambar').toString();
+    final dataUri = (material['file_data_uri'] ?? '').toString();
+    Uint8List? memoryBytes;
+    if (dataUri.startsWith('data:image/') && dataUri.contains(',')) {
+      try {
+        memoryBytes = base64Decode(dataUri.split(',').last);
+      } catch (_) {}
+    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Theme.of(context).cardColor,
+        insetPadding: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 680),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.image_outlined,
+                      color: Color(0xFF2E7D32),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: isDark
+                              ? Colors.white
+                              : const Color(0xFF1E2923),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Unduh File',
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _handleDownloadMaterial(material);
+                      },
+                      icon: const Icon(Icons.download_rounded),
+                    ),
+                    IconButton(
+                      tooltip: 'Tutup',
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: Container(
+                  width: double.infinity,
+                  color: isDark
+                      ? const Color(0xFF121814)
+                      : const Color(0xFFF6F8F5),
+                  child: InteractiveViewer(
+                    minScale: 0.8,
+                    maxScale: 4.0,
+                    child: Center(
+                      child: memoryBytes != null
+                          ? Image.memory(memoryBytes, fit: BoxFit.contain)
+                          : previewUrl.isNotEmpty
+                          ? Image.network(
+                              previewUrl,
+                              fit: BoxFit.contain,
+                              loadingBuilder: (context, child, progress) {
+                                if (progress == null) return child;
+                                return const Padding(
+                                  padding: EdgeInsets.all(40),
+                                  child: CircularProgressIndicator(
+                                    color: Color(0xFF2E7D32),
+                                  ),
+                                );
+                              },
+                              errorBuilder: (_, _, _) => const Padding(
+                                padding: EdgeInsets.all(32),
+                                child: Text(
+                                  'Gagal memuat pratinjau gambar dari server.',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            )
+                          : const Padding(
+                              padding: EdgeInsets.all(32),
+                              child: Text('Gambar pratinjau tidak tersedia.'),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showOfficePreviewDialog(
+    Map<String, dynamic> material,
+    String previewUrl,
+  ) {
+    final title = (material['title'] ?? 'Pratinjau Dokumen').toString();
+    final fileName = (material['file_name'] ?? 'Dokumen').toString();
+    final type = (material['type'] ?? 'DOCX').toString().toUpperCase();
+    final desc = (material['description'] ?? '').toString().trim();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasPublicHttpUrl = previewUrl.startsWith('http');
+    final viewerUrl = hasPublicHttpUrl
+        ? (previewUrl.contains('drive.google.com') ||
+                  previewUrl.contains('docs.google.com')
+              ? previewUrl
+              : 'https://docs.google.com/gview?embedded=true&url=${Uri.encodeComponent(previewUrl)}')
+        : '';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(context).cardColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Icon(_getTypeIcon(type), color: _getTypeColor(type)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? Colors.white : const Color(0xFF1E2923),
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Berkas: $fileName ($type)',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32),
+                ),
+              ),
+              if (desc.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  desc,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.45,
+                    color: isDark ? Colors.white70 : Colors.black87,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Text(
+                hasPublicHttpUrl
+                    ? 'Anda dapat membuka dokumen ini langsung di penampil dokumen online tanpa mengunduhnya ke perangkat, atau pilih Unduh File untuk menyimpan salinan offline.'
+                    : 'Dokumen ini tersedia di cache lokal. Gunakan Unduh File untuk membukanya dengan aplikasi dokumen di perangkat.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: isDark ? Colors.white60 : Colors.grey.shade700,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (viewerUrl.isNotEmpty)
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF2E7D32),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                try {
+                  await _launchPreviewUri(Uri.parse(viewerUrl));
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Gagal membuka pratinjau: $e')),
+                    );
+                  }
+                }
+              },
+              icon: const Icon(Icons.visibility_outlined, size: 18),
+              label: const Text('Buka Pratinjau'),
+            ),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _handleDownloadMaterial(material);
+            },
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: const Text('Unduh File'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Mengunduh materi dan menyimpannya ke penyimpanan HP user
   Future<void> _handleDownloadMaterial(Map<String, dynamic> material) async {
     final id = (material['id'] ??
@@ -1785,7 +2125,6 @@ class _MateriPageState extends State<MateriPage> {
     final fileSize = (material['file_size'] ?? '').toString();
     final rawUrl =
         (material['drive_url'] ?? material['file_path'] ?? '').toString();
-    final dataUri = (material['file_data_uri'] ?? '').toString();
     final bool isGoogleDrive = rawUrl.contains('drive.google.com') ||
         rawUrl.contains('docs.google.com') ||
         (rawUrl.startsWith('http') && rawUrl.contains('drive'));
@@ -2247,46 +2586,9 @@ class _MateriPageState extends State<MateriPage> {
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                               ),
-                              onPressed: () async {
+                              onPressed: () {
                                 Navigator.pop(ctx);
-                                if (isGoogleDrive || rawUrl.startsWith('http')) {
-                                  try {
-                                    final clean = rawUrl.trim();
-                                    final uri = Uri.parse(
-                                      clean.startsWith('http')
-                                          ? clean
-                                          : 'https://$clean',
-                                    );
-                                    final launched = await launchUrl(
-                                      uri,
-                                      mode: LaunchMode.externalApplication,
-                                    );
-                                    if (!launched) {
-                                      await launchUrl(uri);
-                                    }
-                                  } catch (e) {
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content:
-                                              Text('Gagal membuka tautan: $e'),
-                                        ),
-                                      );
-                                    }
-                                  }
-                                } else if (dataUri.isNotEmpty) {
-                                  try {
-                                    final uri = Uri.parse(dataUri);
-                                    final launched = await launchUrl(uri);
-                                    if (!launched) {
-                                      _showDocumentReaderDialog(material);
-                                    }
-                                  } catch (_) {
-                                    _showDocumentReaderDialog(material);
-                                  }
-                                } else {
-                                  _showDocumentReaderDialog(material);
-                                }
+                                _handlePreviewMaterial(material);
                               },
                               icon: Icon(
                                 isGoogleDrive
@@ -2297,7 +2599,9 @@ class _MateriPageState extends State<MateriPage> {
                               label: Text(
                                 isGoogleDrive
                                     ? 'Buka di Google Drive'
-                                    : 'Baca / Pratinjau',
+                                    : 'Preview Langsung',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style:
                                     const TextStyle(fontWeight: FontWeight.bold),
                               ),
@@ -3570,6 +3874,7 @@ class _MateriPageState extends State<MateriPage> {
                       isDownloading: _downloadingIds.contains(
                         (material['id'] ?? material['title'] ?? '').toString(),
                       ),
+                      onPreview: () => _handlePreviewMaterial(material),
                       onDownload: () => _handleDownloadMaterial(material),
                       typeColor: _getTypeColor(
                         (material['type'] ?? 'PDF').toString(),
@@ -3632,6 +3937,7 @@ class _MaterialCard extends StatelessWidget {
   final Color typeColor;
   final IconData typeIcon;
   final bool isDownloading;
+  final VoidCallback onPreview;
   final VoidCallback onDownload;
   final VoidCallback onTap;
 
@@ -3640,6 +3946,7 @@ class _MaterialCard extends StatelessWidget {
     required this.typeColor,
     required this.typeIcon,
     required this.isDownloading,
+    required this.onPreview,
     required this.onDownload,
     required this.onTap,
   });
@@ -3887,7 +4194,21 @@ class _MaterialCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 IconButton(
-                  tooltip: 'Unduh ke Penyimpanan HP',
+                  tooltip: 'Preview Langsung',
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 34, minHeight: 34),
+                  icon: Icon(
+                    Icons.visibility_outlined,
+                    size: 20,
+                    color: isDark
+                        ? const Color(0xFF81C784)
+                        : const Color(0xFF2E7D32),
+                  ),
+                  onPressed: onPreview,
+                ),
+                IconButton(
+                  tooltip: 'Unduh File',
                   padding: EdgeInsets.zero,
                   constraints:
                       const BoxConstraints(minWidth: 34, minHeight: 34),

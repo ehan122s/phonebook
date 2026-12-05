@@ -493,32 +493,61 @@ class _DashboardPageState extends State<DashboardPage> {
                         isDark: isDark,
                       ),
                       const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _ArchiveActionCard(
-                              icon: Icons.folder_special_rounded,
-                              title: 'Arsip Laporan',
-                              description:
-                                  'Lihat dan kelola seluruh laporan tersimpan',
-                              buttonText: 'Buka Arsip',
-                              isPrimary: true,
-                              onTap: () => _openUserFolders(context),
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: _ArchiveActionCard(
-                              icon: Icons.fact_check_rounded,
-                              title: 'Hasil Laporan',
-                              description:
-                                  'Lihat hasil dan riwayat laporan kegiatan',
-                              buttonText: 'Lihat Hasil',
-                              isPrimary: false,
-                              onTap: () => _openUserFolders(context),
-                            ),
-                          ),
-                        ],
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (constraints.maxWidth < 340) {
+                            return Column(
+                              children: [
+                                _ArchiveActionCard(
+                                  icon: Icons.folder_special_rounded,
+                                  title: 'Arsip Laporan',
+                                  description:
+                                      'Lihat dan kelola seluruh laporan tersimpan',
+                                  buttonText: 'Buka Arsip',
+                                  isPrimary: true,
+                                  onTap: () => _openUserFolders(context),
+                                ),
+                                const SizedBox(height: 12),
+                                _ArchiveActionCard(
+                                  icon: Icons.fact_check_rounded,
+                                  title: 'Hasil Laporan',
+                                  description:
+                                      'Lihat hasil dan riwayat laporan kegiatan',
+                                  buttonText: 'Lihat Hasil',
+                                  isPrimary: false,
+                                  onTap: () => _openUserFolders(context),
+                                ),
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(
+                                child: _ArchiveActionCard(
+                                  icon: Icons.folder_special_rounded,
+                                  title: 'Arsip Laporan',
+                                  description:
+                                      'Lihat dan kelola seluruh laporan tersimpan',
+                                  buttonText: 'Buka Arsip',
+                                  isPrimary: true,
+                                  onTap: () => _openUserFolders(context),
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: _ArchiveActionCard(
+                                  icon: Icons.fact_check_rounded,
+                                  title: 'Hasil Laporan',
+                                  description:
+                                      'Lihat hasil dan riwayat laporan kegiatan',
+                                  buttonText: 'Lihat Hasil',
+                                  isPrimary: false,
+                                  onTap: () => _openUserFolders(context),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -777,25 +806,31 @@ class _DashboardPageState extends State<DashboardPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.bar_chart_rounded,
-                    color: isDark
-                        ? const Color(0xFF81C784)
-                        : DashboardPage.kPrimary,
-                    size: 24,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Ringkasan',
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
-                      color: textColor,
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.bar_chart_rounded,
+                      color: isDark
+                          ? const Color(0xFF81C784)
+                          : DashboardPage.kPrimary,
+                      size: 24,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Ringkasan',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               InkWell(
                 onTap: () => _openUserFolders(context),
@@ -866,23 +901,29 @@ class _DashboardPageState extends State<DashboardPage> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Row(
-          children: [
-            Icon(
-              icon,
-              color: isDark ? const Color(0xFF81C784) : DashboardPage.kPrimary,
-              size: 22,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w700,
-                color: textColor,
+        Expanded(
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                color: isDark ? const Color(0xFF81C784) : DashboardPage.kPrimary,
+                size: 22,
               ),
-            ),
-          ],
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: textColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
         if (actionText != null)
           InkWell(
@@ -1177,9 +1218,11 @@ class _DashboardPageState extends State<DashboardPage> {
                             color: DashboardPage.kSecondary,
                           ),
                           const SizedBox(width: 3),
-                          Flexible(
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 190),
                             child: Text(
                               lokasi,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 13, color: subColor),
                             ),
@@ -1485,9 +1528,11 @@ class _DashboardPageState extends State<DashboardPage> {
                               color: DashboardPage.kSecondary,
                             ),
                             const SizedBox(width: 3),
-                            Flexible(
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 190),
                               child: Text(
                                 lokasi,
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 13, color: subColor),
                               ),

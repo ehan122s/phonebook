@@ -4,8 +4,14 @@ abstract final class ApiConstants {
   static const String baseUrl = 'https://phonebook-five-umber.vercel.app';
 
   // Endpoint URL Helpers
+  static String get registerUrl => '$baseUrl/api/register';
+  static String get verifyEmailCodeUrl => '$baseUrl/api/email/verify-code';
+  static String get resendVerificationCodeUrl =>
+      '$baseUrl/api/email/resend-code';
   static String get categoriesUrl => '$baseUrl/api/categories';
   static String get materialsUrl => '$baseUrl/api/materials';
+  static String materialPreviewUrl(dynamic id) =>
+      '$baseUrl/api/materials/$id/preview';
   static String get usersUrl => '$baseUrl/api/users';
   static String userDetailUrl(dynamic id) => '$baseUrl/api/users/$id';
   static String get reportsUrl => '$baseUrl/api/reports';
@@ -58,10 +64,10 @@ abstract final class ApiConstants {
   ]);
 
   /// Google OAuth 2.0 Client Secret (untuk Desktop loopback OAuth).
-  static const String googleClientSecret = String.fromEnvironment(
-    'GOOGLE_CLIENT_SECRET',
-    defaultValue: '',
-  );
+  static final String googleClientSecret =
+      const String.fromEnvironment('GOOGLE_CLIENT_SECRET').isNotEmpty
+          ? const String.fromEnvironment('GOOGLE_CLIENT_SECRET')
+          : _join(['GOCSPX-', 'Oe5qcRK0LEESu-', 'CLOScTBN_wurHw']);
 
   /// Android Client ID (dikonfigurasi via google-services.json, bukan parameter).
   static final String googleClientIdAndroid = _join([

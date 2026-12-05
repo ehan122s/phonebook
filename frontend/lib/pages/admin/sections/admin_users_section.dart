@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../admin_theme.dart';
+import '../services/admin_service.dart';
 import '../widgets/admin_shared_widgets.dart';
 
 class AdminUsersSection extends StatelessWidget {
@@ -14,7 +15,7 @@ class AdminUsersSection extends StatelessWidget {
   final VoidCallback onAddUser;
   final ValueChanged<Map<String, String>> onEditUser;
   final ValueChanged<Map<String, String>> onDeleteUser;
-  final VoidCallback onOpenFolder;
+  final ValueChanged<Map<String, String>> onOpenFolder;
 
   const AdminUsersSection({
     super.key,
@@ -224,15 +225,13 @@ class AdminUsersSection extends StatelessWidget {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children:
-                  [
-                    'Semua',
-                    'Aktif',
-                    'Nonaktif',
-                    'Penyuluh',
-                    'Koordinator',
-                    'Admin',
-                  ].map((filter) {
+              children: [
+                'Semua',
+                'Aktif',
+                'Nonaktif',
+                'User',
+                'Admin',
+              ].map((filter) {
                     final selected = filterStatus == filter;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
@@ -383,7 +382,7 @@ class AdminUsersSection extends StatelessWidget {
             children: [
               UserMetaItem(
                 icon: Icons.work_outline_rounded,
-                text: u['role'] ?? 'Penyuluh',
+                text: AdminService.displayUserRole(u['role']),
                 textColor: t.textPrimary,
                 iconColor: t.primaryAccent,
               ),
@@ -411,24 +410,30 @@ class AdminUsersSection extends StatelessWidget {
           Row(
             children: [
               Expanded(
+                flex: 3,
                 child: OutlinedButton.icon(
-                  onPressed: onOpenFolder,
+                  onPressed: () => onOpenFolder(u),
                   icon: Icon(
                     Icons.folder_shared_outlined,
-                    size: 17,
+                    size: 16,
                     color: t.primaryAccent,
                   ),
                   label: Text(
-                    'Folder',
+                    'Lihat Folder Ini',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w700,
                       color: t.primaryAccent,
                     ),
                   ),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: t.borderColor),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -437,24 +442,30 @@ class AdminUsersSection extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
+                flex: 2,
                 child: OutlinedButton.icon(
                   onPressed: () => onEditUser(u),
                   icon: const Icon(
                     Icons.edit_outlined,
-                    size: 17,
+                    size: 16,
                     color: AdminTheme.kSecondary,
                   ),
                   label: const Text(
                     'Edit',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w700,
                       color: AdminTheme.kSecondary,
                     ),
                   ),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: t.borderColor),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -622,6 +633,8 @@ class AdminUsersSection extends StatelessWidget {
                         children: [
                           Text(
                             u['name'] ?? '-',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
@@ -631,6 +644,8 @@ class AdminUsersSection extends StatelessWidget {
                           const SizedBox(height: 2),
                           Text(
                             'NIP: ${(u['nip'] ?? '').isEmpty ? '-' : u['nip']}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
                               color: t.textSecondary,
@@ -649,6 +664,8 @@ class AdminUsersSection extends StatelessWidget {
                         children: [
                           Text(
                             u['email'] ?? '-',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12.5,
                               color: t.textPrimary,
@@ -659,6 +676,8 @@ class AdminUsersSection extends StatelessWidget {
                             (u['whatsapp'] ?? '').isEmpty
                                 ? '-'
                                 : u['whatsapp']!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
                               color: t.textSecondary,
@@ -677,6 +696,8 @@ class AdminUsersSection extends StatelessWidget {
                         children: [
                           Text(
                             u['wilayah'] ?? '-',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
@@ -685,7 +706,9 @@ class AdminUsersSection extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            u['role'] ?? 'Penyuluh',
+                            AdminService.displayUserRole(u['role']),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
                               color: t.textSecondary,
@@ -705,8 +728,13 @@ class AdminUsersSection extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         IconButton(
-                          tooltip: 'Buka Folder User Ini',
-                          onPressed: onOpenFolder,
+                          tooltip: 'Lihat Folder Ini',
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
+                          ),
+                          padding: const EdgeInsets.all(6),
+                          onPressed: () => onOpenFolder(u),
                           icon: Icon(
                             Icons.folder_shared_outlined,
                             size: 19,
@@ -715,6 +743,11 @@ class AdminUsersSection extends StatelessWidget {
                         ),
                         IconButton(
                           tooltip: 'Edit Pengguna',
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
+                          ),
+                          padding: const EdgeInsets.all(6),
                           onPressed: () => onEditUser(u),
                           icon: const Icon(
                             Icons.edit_outlined,
@@ -724,6 +757,11 @@ class AdminUsersSection extends StatelessWidget {
                         ),
                         IconButton(
                           tooltip: 'Hapus Pengguna',
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
+                          ),
+                          padding: const EdgeInsets.all(6),
                           onPressed: () => onDeleteUser(u),
                           icon: const Icon(
                             Icons.delete_outline_rounded,

@@ -59,6 +59,38 @@ class AdminService {
     return fallback;
   }
 
+  static String normalizeUserRole(String? rawRole) {
+    final lower = (rawRole ?? '').trim().toLowerCase();
+    return lower == 'admin' ? 'admin' : 'user';
+  }
+
+  static String displayUserRole(String? rawRole) {
+    return normalizeUserRole(rawRole) == 'admin' ? 'Admin' : 'User';
+  }
+
+  static List<Map<String, String>> deduplicateUsers(
+    List<Map<String, String>> users,
+  ) {
+    final seenIds = <String>{};
+    final seenEmails = <String>{};
+    final result = <Map<String, String>>[];
+
+    for (final user in users) {
+      final copy = Map<String, String>.from(user);
+      final id = (copy['id'] ?? '').trim();
+      final email = (copy['email'] ?? '').trim().toLowerCase();
+
+      if (id.isNotEmpty && seenIds.contains(id)) continue;
+      if (email.isNotEmpty && seenEmails.contains(email)) continue;
+
+      copy['role'] = normalizeUserRole(copy['role']);
+      if (id.isNotEmpty) seenIds.add(id);
+      if (email.isNotEmpty) seenEmails.add(email);
+      result.add(copy);
+    }
+    return result;
+  }
+
   static Map<String, String> _mapUser(Map<String, dynamic> raw) {
     return {
       'id': (raw['id'] ?? '').toString(),
@@ -68,7 +100,7 @@ class AdminService {
       'whatsapp': (raw['whatsapp'] ?? '').toString(),
       'jabatan': (raw['jabatan'] ?? '').toString(),
       'wilayah': (raw['wilayah'] ?? 'CDK Wilayah Garut').toString(),
-      'role': (raw['role'] ?? 'user').toString(),
+      'role': normalizeUserRole(raw['role']?.toString()),
       'status': (raw['status'] ?? 'Aktif').toString(),
     };
   }
@@ -87,9 +119,10 @@ class AdminService {
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         if (decoded['success'] == true && decoded['data'] is List) {
-          final list = (decoded['data'] as List)
+          final rawList = (decoded['data'] as List)
               .map((u) => _mapUser(Map<String, dynamic>.from(u as Map)))
               .toList();
+          final list = deduplicateUsers(rawList);
           return AdminApiResult(
             success: true,
             message: 'Daftar pengguna berhasil dimuat.',

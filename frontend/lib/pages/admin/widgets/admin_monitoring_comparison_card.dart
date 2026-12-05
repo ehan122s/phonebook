@@ -251,7 +251,7 @@ class _AdminMonitoringComparisonCardState
             final stacked = constraints.maxWidth < 620;
             final panelWidth = stacked
                 ? constraints.maxWidth
-                : (constraints.maxWidth - 12) / 2;
+                : (constraints.maxWidth - 13) / 2;
             return Wrap(
               spacing: 12,
               runSpacing: 12,
@@ -352,10 +352,12 @@ class _AdminMonitoringComparisonCardState
   ) {
     return Row(
       children: [
-        SizedBox(
-          width: 82,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 100, maxWidth: 150),
           child: Text(
             '$label (${value.toStringAsFixed(0)})',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(color: theme.textSecondary, fontSize: 12),
           ),
         ),
@@ -401,7 +403,7 @@ class _AdminMonitoringComparisonCardState
       builder: (context, constraints) {
         final panelWidth = constraints.maxWidth < 620
             ? constraints.maxWidth
-            : (constraints.maxWidth - 12) / 2;
+            : (constraints.maxWidth - 13) / 2;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -532,6 +534,7 @@ class _AdminMonitoringComparisonCardState
                         ),
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       '${metric.$2}',
                       style: TextStyle(

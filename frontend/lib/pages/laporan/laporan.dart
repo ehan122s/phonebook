@@ -1394,40 +1394,89 @@ class _LaporanPageState extends State<LaporanPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _MonitoringStatMiniCard(
-                label: 'Total',
-                count: '$totalCount',
-                color: const Color(0xFF245C3A),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _MonitoringStatMiniCard(
-                label: 'Selesai',
-                count: '$selesaiCount',
-                color: const Color(0xFF2E7D32),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _MonitoringStatMiniCard(
-                label: 'Diproses',
-                count: '$diprosesCount',
-                color: const Color(0xFFB26A00),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _MonitoringStatMiniCard(
-                label: 'Draft',
-                count: '$draftCount',
-                color: const Color(0xFF546E7A),
-              ),
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 380) {
+              return Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _MonitoringStatMiniCard(
+                          label: 'Total',
+                          count: '$totalCount',
+                          color: const Color(0xFF245C3A),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _MonitoringStatMiniCard(
+                          label: 'Selesai',
+                          count: '$selesaiCount',
+                          color: const Color(0xFF2E7D32),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _MonitoringStatMiniCard(
+                          label: 'Diproses',
+                          count: '$diprosesCount',
+                          color: const Color(0xFFB26A00),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _MonitoringStatMiniCard(
+                          label: 'Draft',
+                          count: '$draftCount',
+                          color: const Color(0xFF546E7A),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(
+                  child: _MonitoringStatMiniCard(
+                    label: 'Total',
+                    count: '$totalCount',
+                    color: const Color(0xFF245C3A),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _MonitoringStatMiniCard(
+                    label: 'Selesai',
+                    count: '$selesaiCount',
+                    color: const Color(0xFF2E7D32),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _MonitoringStatMiniCard(
+                    label: 'Diproses',
+                    count: '$diprosesCount',
+                    color: const Color(0xFFB26A00),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _MonitoringStatMiniCard(
+                    label: 'Draft',
+                    count: '$draftCount',
+                    color: const Color(0xFF546E7A),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 16),
         TextField(
@@ -1577,12 +1626,16 @@ class _LaporanPageState extends State<LaporanPage> {
                 color: primaryGreen,
               ),
               const SizedBox(width: 6),
-              Text(
-                'Pegawai: $pelapor • $jenis',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: primaryGreen,
+              Flexible(
+                child: Text(
+                  'Pegawai: $pelapor • $jenis',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: primaryGreen,
+                  ),
                 ),
               ),
             ],
@@ -1999,6 +2052,7 @@ class _AdminTabSwitchItem extends StatelessWidget {
             Flexible(
               child: Text(
                 title,
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12.5,

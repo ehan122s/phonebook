@@ -128,7 +128,9 @@ class ReportCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      laporan['judul'],
+                      (laporan['judul'] ?? '-').toString(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -137,56 +139,46 @@ class ReportCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      laporan['jenis'],
+                      (laporan['jenis'] ?? '-').toString(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: mutedColor),
                     ),
                   ],
                 ),
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isOffline)
-                    Container(
-                      margin: const EdgeInsets.only(right: 6),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: syncStatus == 'failed'
-                            ? (isDark
-                                  ? const Color(0xFF3B1515)
-                                  : Colors.red.shade50)
-                            : (isDark
-                                  ? const Color(0xFF332005)
-                                  : Colors.orange.shade50),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            syncStatus == 'failed'
-                                ? Icons.error_outline
-                                : Icons.cloud_off_rounded,
-                            size: 13,
-                            color: syncStatus == 'failed'
-                                ? (isDark
-                                      ? const Color(0xFFEF9A9A)
-                                      : Colors.red.shade600)
-                                : (isDark
-                                      ? const Color(0xFFFFB74D)
-                                      : Colors.orange.shade700),
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            syncStatus == 'failed'
-                                ? 'Gagal Kirim'
-                                : 'Belum Terkirim',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    if (isOffline)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: syncStatus == 'failed'
+                              ? (isDark
+                                    ? const Color(0xFF3B1515)
+                                    : Colors.red.shade50)
+                              : (isDark
+                                    ? const Color(0xFF332005)
+                                    : Colors.orange.shade50),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              syncStatus == 'failed'
+                                  ? Icons.error_outline
+                                  : Icons.cloud_off_rounded,
+                              size: 13,
                               color: syncStatus == 'failed'
                                   ? (isDark
                                         ? const Color(0xFFEF9A9A)
@@ -195,16 +187,33 @@ class ReportCard extends StatelessWidget {
                                         ? const Color(0xFFFFB74D)
                                         : Colors.orange.shade700),
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 3),
+                            Text(
+                              syncStatus == 'failed'
+                                  ? 'Gagal Kirim'
+                                  : 'Belum Terkirim',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: syncStatus == 'failed'
+                                    ? (isDark
+                                          ? const Color(0xFFEF9A9A)
+                                          : Colors.red.shade600)
+                                    : (isDark
+                                          ? const Color(0xFFFFB74D)
+                                          : Colors.orange.shade700),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+                    _StatusBadge(
+                      status: status,
+                      color: statusColor,
+                      background: statusBg,
                     ),
-                  _StatusBadge(
-                    status: status,
-                    color: statusColor,
-                    background: statusBg,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),

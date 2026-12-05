@@ -233,36 +233,74 @@ class MaterialController extends Controller
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
 
-    /**
-     * Download or serve an educational material file.
-     */
-    public function download($id)
+    private function mimeFromExtension(string $ext): string
     {
-        $material = Material::find($id);
+        return match (strtolower($ext)) {
+            'pdf' => 'application/pdf',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            'doc' => 'application/msword',
+            'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'xls' => 'application/vnd.ms-excel',
+            'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'ppt' => 'application/vnd.ms-powerpoint',
+            'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            'txt' => 'text/plain; charset=utf-8',
+            'mp4' => 'video/mp4',
+            default => 'application/octet-stream',
+        };
+    }
 
-        if (!$material) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Materi tidak ditemukan',
-            ], 404);
-        }
-
+    /**
+     * Serve material file either inline for preview or as attachment download.
+     */
+    private function serveMaterialFile(Material $material, bool $inline)
+    {
         $filePath = trim((string) ($material->file_path ?? ''));
-        $fileName = $material->file_name ?: ($material->title . '.' . strtolower($material->file_type ?: 'pdf'));
+        $ext = strtolower(pathinfo($material->file_name ?: $filePath, PATHINFO_EXTENSION) ?: ($material->file_type ?: 'pdf'));
+        $fileName = $material->file_name ?: ($material->title . '.' . $ext);
         $safeName = str_replace(['"', "\r", "\n"], '', $fileName);
+        $disposition = ($inline ? 'inline' : 'attachment') . '; filename="' . $safeName . '"';
+        $fallbackMime = $this->mimeFromExtension($ext);
 
-        // If file_path is a direct external HTTP(S) URL (Google Drive, HTTPS, etc.)
         if ($this->isExternalUrl($filePath)) {
             return redirect($filePath);
         }
 
         if ($filePath !== '' && $this->supabaseStorage->isConfigured()) {
+            if ($inline) {
+                if ((bool) config('services.supabase.storage_public', false)) {
+                    $baseUrl = rtrim((string) config('services.supabase.url'), '/');
+                    $bucket = trim($this->resolveBucket(), '/');
+                    $encodedPath = implode('/', array_map('rawurlencode', explode('/', ltrim($filePath, '/'))));
+                    return redirect("{$baseUrl}/storage/v1/object/public/{$bucket}/{$encodedPath}");
+                }
+
+                try {
+                    $signedUrl = $this->supabaseStorage->createSignedUrl($this->resolveBucket(), $filePath, 600);
+                    if ($signedUrl !== '') {
+                        return redirect($signedUrl);
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Material Supabase signed URL preview fallback', [
+                        'material_id' => $material->id,
+                        'path' => $filePath,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+
             try {
                 $downloaded = $this->supabaseStorage->download($this->resolveBucket(), $filePath);
+                $contentType = $downloaded['content_type'] ?: $fallbackMime;
+                if (strtolower($contentType) === 'application/octet-stream' && $fallbackMime !== 'application/octet-stream') {
+                    $contentType = $fallbackMime;
+                }
                 return response($downloaded['content'], 200, [
-                    'Content-Type' => $downloaded['content_type'] ?: 'application/octet-stream',
-                    'Content-Disposition' => 'attachment; filename="' . $safeName . '"',
-                    'Cache-Control' => 'private, no-store',
+                    'Content-Type' => $contentType,
+                    'Content-Disposition' => $disposition,
+                    'Cache-Control' => $inline ? 'private, max-age=300' : 'private, no-store',
                 ]);
             } catch (\Throwable $e) {
                 Log::warning('Material Supabase download failed', [
@@ -276,10 +314,22 @@ class MaterialController extends Controller
         // Non-production / legacy local storage fallback
         try {
             if ($filePath !== '' && Storage::disk('public')->exists($filePath)) {
+                if ($inline) {
+                    return response()->file(Storage::disk('public')->path($filePath), [
+                        'Content-Type' => $fallbackMime,
+                        'Content-Disposition' => $disposition,
+                    ]);
+                }
                 return Storage::disk('public')->download($filePath, $safeName);
             }
 
             if ($filePath !== '' && Storage::exists($filePath)) {
+                if ($inline) {
+                    return response()->file(Storage::path($filePath), [
+                        'Content-Type' => $fallbackMime,
+                        'Content-Disposition' => $disposition,
+                    ]);
+                }
                 return Storage::download($filePath, $safeName);
             }
         } catch (\Throwable $e) {
@@ -294,6 +344,40 @@ class MaterialController extends Controller
             'success' => false,
             'message' => 'Berkas materi tidak ditemukan di penyimpanan.',
         ], 404);
+    }
+
+    /**
+     * Serve material inline for browser/app preview.
+     */
+    public function preview($id)
+    {
+        $material = Material::find($id);
+
+        if (!$material) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Materi tidak ditemukan',
+            ], 404);
+        }
+
+        return $this->serveMaterialFile($material, true);
+    }
+
+    /**
+     * Download or serve an educational material file (supports ?inline=1 for preview).
+     */
+    public function download(Request $request, $id)
+    {
+        $material = Material::find($id);
+
+        if (!$material) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Materi tidak ditemukan',
+            ], 404);
+        }
+
+        return $this->serveMaterialFile($material, $request->boolean('inline'));
     }
 
     /**

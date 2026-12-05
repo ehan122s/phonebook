@@ -188,20 +188,27 @@ class _BottomNavState extends State<BottomNav>
                       ),
                     ),
                     const SizedBox(height: 3),
-                    AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 480),
-                      curve: _liquidCurve,
-                      style: TextStyle(
-                        fontFamily: 'Arial',
-                        fontSize: active ? 12.0 : 11.5,
-                        color: itemColor,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                        letterSpacing: active ? 0.2 : 0.0,
-                      ),
-                      child: Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 480),
+                          curve: _liquidCurve,
+                          style: TextStyle(
+                            fontFamily: 'Arial',
+                            fontSize: active ? 12.0 : 11.5,
+                            color: itemColor,
+                            fontWeight: active
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            letterSpacing: active ? 0.2 : 0.0,
+                          ),
+                          child: Text(
+                            item.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ),
                     ),
                   ],

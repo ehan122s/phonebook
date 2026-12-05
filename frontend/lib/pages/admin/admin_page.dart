@@ -57,6 +57,8 @@ class _AdminPageState extends State<AdminPage> {
   String _userFilterStatus = 'Semua';
   String _reportFilterStatus = 'Semua';
   bool _isSyncingUsers = false;
+  bool _isSidebarVisible = true;
+  Map<String, String>? _selectedFolderUser;
 
   Map<String, dynamic> _monitoringSummary = const {};
   Map<String, dynamic> _monitoringComparison = const {};
@@ -69,6 +71,7 @@ class _AdminPageState extends State<AdminPage> {
   DateTime? _monitoringCompareFrom;
   DateTime? _monitoringCompareTo;
   bool _isLoadingMonitoring = false;
+  String? _monitoringError;
 
   int _totalJadwalCount = 0;
   int _totalMateriCount = 0;
@@ -234,7 +237,7 @@ class _AdminPageState extends State<AdminPage> {
       }
       _users
         ..clear()
-        ..addAll(loadedUsers);
+        ..addAll(AdminService.deduplicateUsers(loadedUsers));
       _recentReports
         ..clear()
         ..addAll(loadedReports);
@@ -254,10 +257,11 @@ class _AdminPageState extends State<AdminPage> {
     if (mounted) setState(() => _isSyncingUsers = true);
     final result = await AdminService.fetchUsers();
     if (result.success && result.data != null && mounted) {
+      final deduped = AdminService.deduplicateUsers(result.data!);
       setState(() {
         _users
           ..clear()
-          ..addAll(result.data!);
+          ..addAll(deduped);
       });
       await _persistUsers();
     }
@@ -279,7 +283,12 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _fetchMonitoringData() async {
-    if (mounted) setState(() => _isLoadingMonitoring = true);
+    if (mounted) {
+      setState(() {
+        _isLoadingMonitoring = true;
+        _monitoringError = null;
+      });
+    }
     final result = await AdminService.fetchMonitoring(
       dateFrom: _monitoringDateFrom,
       dateTo: _monitoringDateTo,
@@ -287,7 +296,8 @@ class _AdminPageState extends State<AdminPage> {
       compareTo: _monitoringCompareTo,
       status: _monitoringStatusFilter,
     );
-    if (result.success && result.data != null && mounted) {
+    if (!mounted) return;
+    if (result.success && result.data != null) {
       final data = result.data!;
       final summary = data['summary'] is Map
           ? Map<String, dynamic>.from(data['summary'])
@@ -296,6 +306,7 @@ class _AdminPageState extends State<AdminPage> {
           ? List<dynamic>.from(data['recent_reports'])
           : <dynamic>[];
       setState(() {
+        _monitoringError = null;
         _monitoringSummary = summary;
         _monitoringComparison = data['comparison'] is Map
             ? Map<String, dynamic>.from(data['comparison'])
@@ -312,6 +323,12 @@ class _AdminPageState extends State<AdminPage> {
           ..addAll(recentReports.map(_mapDashboardReport));
         _totalJadwalCount = _toCount(summary['total_schedules']);
         _totalMateriCount = _toCount(summary['total_materials']);
+      });
+    } else {
+      setState(() {
+        _monitoringError = result.message.isNotEmpty
+            ? result.message
+            : 'Gagal memuat data monitoring aktivitas.';
       });
     }
     if (mounted) setState(() => _isLoadingMonitoring = false);
@@ -409,22 +426,30 @@ class _AdminPageState extends State<AdminPage> {
   List<Map<String, String>> get _filteredUsers {
     return _users.where((u) {
       if (_userFilterStatus != 'Semua') {
-        final statusMatch =
-            (u['status'] ?? 'Aktif').toLowerCase() ==
-            _userFilterStatus.toLowerCase();
-        final roleMatch =
-            (u['role'] ?? 'Penyuluh').toLowerCase() ==
-            _userFilterStatus.toLowerCase();
-        if (!statusMatch && !roleMatch) return false;
+        final filterLower = _userFilterStatus.toLowerCase();
+        if (filterLower == 'aktif' || filterLower == 'nonaktif') {
+          if ((u['status'] ?? 'Aktif').toLowerCase() != filterLower) {
+            return false;
+          }
+        } else if (filterLower == 'admin') {
+          if (AdminService.normalizeUserRole(u['role']) != 'admin') {
+            return false;
+          }
+        } else if (filterLower == 'user') {
+          if (AdminService.normalizeUserRole(u['role']) != 'user') {
+            return false;
+          }
+        }
       }
 
       if (_searchUserQuery.trim().isEmpty) return true;
       final q = _searchUserQuery.toLowerCase();
+      final displayRole = AdminService.displayUserRole(u['role']).toLowerCase();
       return (u['name'] ?? '').toLowerCase().contains(q) ||
           (u['email'] ?? '').toLowerCase().contains(q) ||
           (u['nip'] ?? '').toLowerCase().contains(q) ||
           (u['wilayah'] ?? '').toLowerCase().contains(q) ||
-          (u['role'] ?? '').toLowerCase().contains(q);
+          displayRole.contains(q);
     }).toList();
   }
 
@@ -458,12 +483,17 @@ class _AdminPageState extends State<AdminPage> {
               final idx = _users.indexWhere(
                 (u) =>
                     u['id'] == existing['id'] ||
-                    u['email'] == existing['email'],
+                    (u['email'] ?? '').toLowerCase() ==
+                        (existing['email'] ?? '').toLowerCase(),
               );
               if (idx >= 0) _users[idx] = serverUser;
             } else {
               _users.insert(0, serverUser);
             }
+            final deduped = AdminService.deduplicateUsers(_users);
+            _users
+              ..clear()
+              ..addAll(deduped);
           });
           await _persistUsers();
           await _fetchMonitoringData();
@@ -620,6 +650,16 @@ class _AdminPageState extends State<AdminPage> {
     _ => 'Panel Admin',
   };
 
+  void _selectMenu(int menuIndex, {Map<String, String>? folderUser}) {
+    setState(() {
+      _selectedMenu = menuIndex;
+      _selectedFolderUser = menuIndex == 2 ? folderUser : null;
+    });
+    if (menuIndex == 4) {
+      _fetchMonitoringData();
+    }
+  }
+
   Widget _buildMainContent({required bool isWideScreen}) {
     return switch (_selectedMenu) {
       0 => AdminDashboardSection(
@@ -633,7 +673,7 @@ class _AdminPageState extends State<AdminPage> {
         reportFilterStatus: _reportFilterStatus,
         totalJadwalCount: _totalJadwalCount,
         totalMateriCount: _totalMateriCount,
-        onSelectMenu: (i) => setState(() => _selectedMenu = i),
+        onSelectMenu: (i) => _selectMenu(i),
         onRefresh: () => _fetchUsersFromBackend(showFeedback: true),
         onLogout: _handleLogout,
         onReportFilterChanged: (f) => setState(() => _reportFilterStatus = f),
@@ -650,13 +690,14 @@ class _AdminPageState extends State<AdminPage> {
         onAddUser: () => _openUserForm(),
         onEditUser: (u) => _openUserForm(existing: u),
         onDeleteUser: _confirmDeleteUser,
-        onOpenFolder: () => setState(() => _selectedMenu = 2),
+        onOpenFolder: (user) => _selectMenu(2, folderUser: user),
       ),
-      2 => const AdminFolderPage(),
+      2 => AdminFolderPage(initialUser: _selectedFolderUser),
       3 => const LaporanPage(isAdminMode: true),
       4 => AdminMonitoringSection(
         isWideScreen: isWideScreen,
         isLoading: _isLoadingMonitoring,
+        errorMessage: _monitoringError,
         summary: _monitoringSummary,
         reports: _monitoringReports,
         periodStats: _monitoringPeriodStats,
@@ -728,41 +769,56 @@ class _AdminPageState extends State<AdminPage> {
                   selectedMenu: _selectedMenu,
                   usersCount: _users.length,
                   isDrawer: true,
-                  onSelectMenu: (i) => setState(() => _selectedMenu = i),
+                  onSelectMenu: (i) => _selectMenu(i),
                   onLogout: _handleLogout,
                 ),
               ),
             ),
-      body: Row(
+      body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (isWideScreen)
-            SizedBox(
-              width: 262,
-              child: SafeArea(
-                right: false,
-                child: AdminSidebar(
-                  selectedMenu: _selectedMenu,
-                  usersCount: _users.length,
-                  isDrawer: false,
-                  onSelectMenu: (i) => setState(() => _selectedMenu = i),
-                  onLogout: _handleLogout,
-                ),
-              ),
-            ),
+          AdminTopProfileHeader(
+            isWideScreen: isWideScreen,
+            isSidebarVisible: _isSidebarVisible,
+            selectedMenu: _selectedMenu,
+            title: _currentMenuTitle,
+            adminName: _adminName,
+            isSyncing: _isSyncingUsers,
+            onToggleSidebar: () =>
+                setState(() => _isSidebarVisible = !_isSidebarVisible),
+            onBackHome: () => _selectMenu(0),
+            onRefresh: () => _fetchUsersFromBackend(showFeedback: true),
+          ),
           Expanded(
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (isWideScreen || _selectedMenu != 0)
-                  AdminTopProfileHeader(
-                    isWideScreen: isWideScreen,
-                    selectedMenu: _selectedMenu,
-                    title: _currentMenuTitle,
-                    adminName: _adminName,
-                    isSyncing: _isSyncingUsers,
-                    onBackHome: () => setState(() => _selectedMenu = 0),
-                    onRefresh: () => _fetchUsersFromBackend(showFeedback: true),
+                if (isWideScreen)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeInOutCubic,
+                    width: _isSidebarVisible ? 262 : 0,
+                    clipBehavior: Clip.hardEdge,
+                    decoration: const BoxDecoration(),
+                    child: OverflowBox(
+                      alignment: Alignment.topLeft,
+                      minWidth: 262,
+                      maxWidth: 262,
+                      child: SizedBox(
+                        width: 262,
+                        child: SafeArea(
+                          top: false,
+                          right: false,
+                          child: AdminSidebar(
+                            selectedMenu: _selectedMenu,
+                            usersCount: _users.length,
+                            isDrawer: false,
+                            onSelectMenu: (i) => _selectMenu(i),
+                            onLogout: _handleLogout,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 Expanded(child: _buildMainContent(isWideScreen: isWideScreen)),
               ],
@@ -776,7 +832,7 @@ class _AdminPageState extends State<AdminPage> {
               height: 74 + MediaQuery.paddingOf(context).bottom,
               child: AdminMobileBottomNav(
                 selectedMenu: _selectedMenu,
-                onSelectMenu: (i) => setState(() => _selectedMenu = i),
+                onSelectMenu: (i) => _selectMenu(i),
               ),
             ),
     );

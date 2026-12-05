@@ -3,39 +3,374 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\EmailVerificationCodeMail;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    private const VERIFICATION_CODE_TTL_MINUTES = 10;
+    private const VERIFICATION_MAX_ATTEMPTS = 5;
+    private const VERIFICATION_RESEND_COOLDOWN_SECONDS = 60;
+
+    private function issueAndSendVerificationCode(string $email, string $name): void
+    {
+        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $now = now();
+
+        DB::table('email_verification_codes')
+            ->where('email', $email)
+            ->whereNull('verified_at')
+            ->delete();
+
+        $recordId = DB::table('email_verification_codes')->insertGetId([
+            'email' => $email,
+            'code_hash' => Hash::make($code),
+            'attempts' => 0,
+            'expires_at' => $now->copy()->addMinutes(self::VERIFICATION_CODE_TTL_MINUTES),
+            'verified_at' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        try {
+            $isMailFake = Mail::getFacadeRoot() instanceof \Illuminate\Support\Testing\Fakes\MailFake;
+            $brevoKey = trim((string) config('services.brevo.key', ''));
+            $resendKey = trim((string) config('services.resend.key', ''));
+
+            if (!$isMailFake && ($brevoKey !== '' || $resendKey !== '')) {
+                $html = view('emails.verification-code', [
+                    'recipientName' => $name,
+                    'code' => $code,
+                    'expiresInMinutes' => self::VERIFICATION_CODE_TTL_MINUTES,
+                ])->render();
+
+                $text = view('emails.verification-code-text', [
+                    'recipientName' => $name,
+                    'code' => $code,
+                    'expiresInMinutes' => self::VERIFICATION_CODE_TTL_MINUTES,
+                ])->render();
+
+                if ($brevoKey !== '') {
+                    $senderEmail = trim((string) config('services.brevo.sender_email', ''));
+                    if ($senderEmail === '' || $senderEmail === 'hello@example.com') {
+                        $senderEmail = 'noreply@phonebook.id';
+                    }
+                    $senderName = trim((string) config('services.brevo.sender_name', 'Phonebook Kehutanan'));
+                    if ($senderName === '' || $senderName === 'Example') {
+                        $senderName = 'Phonebook Kehutanan';
+                    }
+
+                    $brevoResponse = Http::withHeaders([
+                        'api-key' => $brevoKey,
+                        'accept' => 'application/json',
+                    ])
+                        ->timeout(12)
+                        ->post('https://api.brevo.com/v3/smtp/email', [
+                            'sender' => [
+                                'name' => $senderName,
+                                'email' => $senderEmail,
+                            ],
+                            'to' => [
+                                [
+                                    'email' => $email,
+                                    'name' => $name,
+                                ],
+                            ],
+                            'subject' => 'Kode Verifikasi Email - Phonebook Kehutanan',
+                            'htmlContent' => $html,
+                            'textContent' => $text,
+                        ]);
+
+                    if (!$brevoResponse->successful()) {
+                        $detail = $brevoResponse->json('message') ?? $brevoResponse->body();
+                        throw new \RuntimeException('Brevo API gagal: ' . $detail);
+                    }
+                } else {
+                    $from = trim((string) config('services.resend.from', ''));
+                    if ($from === '') {
+                        $from = 'Phonebook Kehutanan <onboarding@resend.dev>';
+                    }
+
+                    $resendResponse = Http::withToken($resendKey)
+                        ->timeout(12)
+                        ->post('https://api.resend.com/emails', [
+                            'from' => $from,
+                            'to' => [$email],
+                            'subject' => 'Kode Verifikasi Email - Phonebook Kehutanan',
+                            'html' => $html,
+                            'text' => $text,
+                        ]);
+
+                    if (!$resendResponse->successful()) {
+                        $detail = $resendResponse->json('message') ?? $resendResponse->body();
+                        throw new \RuntimeException('Resend API gagal: ' . $detail);
+                    }
+                }
+            } else {
+                Mail::to($email)->send(new EmailVerificationCodeMail(
+                    recipientName: $name,
+                    code: $code,
+                    expiresInMinutes: self::VERIFICATION_CODE_TTL_MINUTES,
+                ));
+            }
+        } catch (\Throwable $e) {
+            DB::table('email_verification_codes')->where('id', $recordId)->delete();
+            Log::error('Gagal mengirim email verifikasi', [
+                'email' => $email,
+                'error' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
+    }
+
     public function register(Request $request)
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255|unique:users,email',
+            'email' => 'required|email|max:255',
             'password' => 'required|string|min:8|confirmed',
+            'nip' => 'nullable|string|max:50',
+            'jabatan' => 'nullable|string|max:100',
+            'wilayah' => 'nullable|string|max:150',
+            'whatsapp_number' => 'nullable|string|max:25',
         ]);
 
-        $user = User::create([
-            'name' => $validated['name'],
-            'email' => $validated['email'],
+        $email = strtolower(trim($validated['email']));
+        $existingUser = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        if ($existingUser && ($existingUser->email_verified_at !== null || strtolower((string) $existingUser->status) !== 'menunggu verifikasi')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Email sudah terdaftar. Silakan gunakan email lain atau masuk ke akun Anda.',
+                'errors' => [
+                    'email' => ['Email sudah terdaftar. Silakan gunakan email lain atau masuk ke akun Anda.'],
+                ],
+            ], 422);
+        }
+
+        $name = trim($validated['name']);
+        $jabatan = trim((string) ($validated['jabatan'] ?? ''));
+        $wilayah = trim((string) ($validated['wilayah'] ?? ''));
+        $nip = trim((string) ($validated['nip'] ?? ''));
+        $whatsapp = trim((string) ($validated['whatsapp_number'] ?? ''));
+
+        $attributes = [
+            'name' => $name,
+            'email' => $email,
             'password' => Hash::make($validated['password']),
+            'role' => 'user',
+            'status' => 'Menunggu Verifikasi',
+            'nip' => $nip !== '' ? $nip : null,
+            'jabatan' => $jabatan !== '' ? $jabatan : 'Penyuluh Kehutanan',
+            'wilayah' => $wilayah !== '' ? $wilayah : 'CDK Wilayah Garut',
+            'whatsapp_number' => $whatsapp !== '' ? $whatsapp : null,
+        ];
+
+        try {
+            $user = DB::transaction(function () use ($existingUser, $attributes, $email, $name) {
+                if ($existingUser) {
+                    $existingUser->fill($attributes);
+                    $existingUser->email_verified_at = null;
+                    $existingUser->save();
+                    $targetUser = $existingUser;
+                } else {
+                    $targetUser = User::create($attributes);
+                }
+
+                $this->issueAndSendVerificationCode($email, $name);
+
+                return $targetUser;
+            });
+        } catch (\Throwable $e) {
+            $errMsg = $e->getMessage();
+            $friendlyMessage = str_contains(strtolower($errMsg), 'only send testing emails')
+                ? 'Layanan Resend masih dalam mode uji coba (onboarding@resend.dev). Silakan verifikasi domain di Resend atau gunakan email akun Resend Anda.'
+                : 'Gagal mengirim kode verifikasi ke email. Pastikan alamat email benar dan layanan email server aktif.';
+
+            return response()->json([
+                'success' => false,
+                'message' => $friendlyMessage,
+            ], 500);
+        }
+
+        return response()->json([
+            'success' => true,
+            'requires_verification' => true,
+            'message' => 'Kode verifikasi 6 digit telah dikirim ke email Anda. Silakan cek kotak masuk atau folder spam.',
+            'data' => [
+                'user' => $user,
+                'email' => $email,
+                'expires_in_minutes' => self::VERIFICATION_CODE_TTL_MINUTES,
+            ],
+        ], 201);
+    }
+
+    public function verifyEmailCode(Request $request)
+    {
+        $validated = $request->validate([
+            'email' => 'required|email|max:255',
+            'code' => 'required|digits:6',
         ]);
+
+        $email = strtolower(trim($validated['email']));
+        $code = trim($validated['code']);
+
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akun dengan email tersebut tidak ditemukan.',
+            ], 404);
+        }
+
+        if ($user->email_verified_at !== null && strtolower((string) $user->status) !== 'menunggu verifikasi') {
+            $token = $user->createToken('phonebook-token')->plainTextToken;
+            return response()->json([
+                'success' => true,
+                'message' => 'Email sudah terverifikasi sebelumnya.',
+                'data' => [
+                    'user' => $user,
+                    'token' => $token,
+                ],
+            ]);
+        }
+
+        $record = DB::table('email_verification_codes')
+            ->where('email', $email)
+            ->whereNull('verified_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if (!$record) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Kode verifikasi tidak ditemukan. Silakan kirim ulang kode verifikasi.',
+            ], 422);
+        }
+
+        if (now()->greaterThan($record->expires_at)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Kode verifikasi sudah kedaluwarsa. Silakan minta kode baru.',
+            ], 422);
+        }
+
+        if ((int) $record->attempts >= self::VERIFICATION_MAX_ATTEMPTS) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Batas percobaan verifikasi terlampaui. Silakan kirim ulang kode verifikasi baru.',
+            ], 429);
+        }
+
+        if (!Hash::check($code, $record->code_hash)) {
+            $newAttempts = (int) $record->attempts + 1;
+            DB::table('email_verification_codes')
+                ->where('id', $record->id)
+                ->update([
+                    'attempts' => $newAttempts,
+                    'updated_at' => now(),
+                ]);
+
+            $remaining = max(0, self::VERIFICATION_MAX_ATTEMPTS - $newAttempts);
+            return response()->json([
+                'success' => false,
+                'message' => $remaining > 0
+                    ? "Kode verifikasi salah. Sisa percobaan: {$remaining} kali."
+                    : 'Kode verifikasi salah. Batas percobaan habis, silakan minta kode baru.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($record, $user) {
+            $now = now();
+            DB::table('email_verification_codes')
+                ->where('id', $record->id)
+                ->update([
+                    'verified_at' => $now,
+                    'updated_at' => $now,
+                ]);
+
+            $user->email_verified_at = $now;
+            $user->status = 'Aktif';
+            $user->save();
+        });
 
         $token = $user->createToken('phonebook-token')->plainTextToken;
 
         return response()->json([
             'success' => true,
-            'message' => 'Registrasi berhasil',
+            'message' => 'Email berhasil diverifikasi! Akun Anda kini aktif.',
             'data' => [
-                'user' => $user,
+                'user' => $user->fresh(),
                 'token' => $token,
             ],
-        ], 201);
+        ]);
+    }
+
+    public function resendVerificationCode(Request $request)
+    {
+        $validated = $request->validate([
+            'email' => 'required|email|max:255',
+        ]);
+
+        $email = strtolower(trim($validated['email']));
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akun dengan email tersebut tidak ditemukan.',
+            ], 404);
+        }
+
+        if ($user->email_verified_at !== null && strtolower((string) $user->status) !== 'menunggu verifikasi') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Email Anda sudah terverifikasi. Silakan langsung masuk.',
+            ], 422);
+        }
+
+        $latest = DB::table('email_verification_codes')
+            ->where('email', $email)
+            ->whereNull('verified_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if ($latest && $latest->created_at) {
+            $secondsSinceLast = now()->diffInSeconds(\Illuminate\Support\Carbon::parse($latest->created_at), true);
+            if ($secondsSinceLast < self::VERIFICATION_RESEND_COOLDOWN_SECONDS) {
+                $waitSeconds = (int) ceil(self::VERIFICATION_RESEND_COOLDOWN_SECONDS - $secondsSinceLast);
+                return response()->json([
+                    'success' => false,
+                    'message' => "Mohon tunggu {$waitSeconds} detik sebelum mengirim ulang kode.",
+                    'retry_after' => $waitSeconds,
+                ], 429);
+            }
+        }
+
+        try {
+            $this->issueAndSendVerificationCode($email, $user->name ?: $email);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal mengirim ulang kode verifikasi ke email. Silakan coba lagi beberapa saat lagi.',
+            ], 500);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Kode verifikasi baru telah dikirim ke email Anda.',
+            'data' => [
+                'email' => $email,
+                'expires_in_minutes' => self::VERIFICATION_CODE_TTL_MINUTES,
+            ],
+        ]);
     }
 
     public function login(Request $request)
@@ -54,10 +389,20 @@ class AuthController extends Controller
             ]);
         }
 
-        if (isset($user->status) && strtolower((string) $user->status) === 'nonaktif') {
+        $statusLower = isset($user->status) ? strtolower((string) $user->status) : '';
+        if ($statusLower === 'nonaktif') {
             return response()->json([
                 'success' => false,
                 'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
+            ], 403);
+        }
+
+        if ($statusLower === 'menunggu verifikasi') {
+            return response()->json([
+                'success' => false,
+                'requires_verification' => true,
+                'email' => $user->email,
+                'message' => 'Email belum diverifikasi. Silakan masukkan kode verifikasi yang dikirim ke email Anda.',
             ], 403);
         }
 

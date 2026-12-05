@@ -10,7 +10,9 @@ import '../../widgets/laporan/report_dialogs.dart';
 import 'services/admin_service.dart';
 
 class AdminFolderPage extends StatefulWidget {
-  const AdminFolderPage({super.key});
+  final Map<String, String>? initialUser;
+
+  const AdminFolderPage({super.key, this.initialUser});
 
   static const Color kPrimary = Color(0xFF245C3A);
   static const Color kSecondary = Color(0xFF4F8A5B);
@@ -68,6 +70,96 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
   void initState() {
     super.initState();
     _loadAllUsersAndArchives();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminFolderPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldKey = _initialUserKey(oldWidget.initialUser);
+    final newKey = _initialUserKey(widget.initialUser);
+    if (oldKey != newKey) {
+      if (widget.initialUser == null) {
+        if (_openedFolder != null && _openedFolder!['folderType'] == 'user') {
+          setState(() => _openedFolder = null);
+        }
+      } else {
+        _applyInitialUserIfNeeded();
+      }
+    }
+  }
+
+  String _initialUserKey(Map<String, String>? user) {
+    if (user == null) return '';
+    return '${user['id'] ?? ''}|${(user['email'] ?? '').toLowerCase()}|${user['name'] ?? ''}';
+  }
+
+  void _openUserFolder(Map<String, String> user) {
+    final userName = (user['name'] ?? 'Penyuluh').trim();
+    final userNip = (user['nip'] ?? '').trim();
+    final userWilayah = (user['wilayah'] ?? 'CDK Wilayah Garut').trim();
+    setState(() {
+      _viewMode = 0;
+      _openedFolder = {
+        'folderType': 'user',
+        'title': 'Folder $userName',
+        'subtitle':
+            'NIP: ${userNip.isEmpty ? '-' : userNip} • Wilayah: ${userWilayah.isEmpty ? '-' : userWilayah}',
+        'filterKey': userName,
+        'userId': (user['id'] ?? '').trim(),
+        'userEmail': (user['email'] ?? '').trim().toLowerCase(),
+      };
+    });
+  }
+
+  void _applyInitialUserIfNeeded() {
+    final target = widget.initialUser;
+    if (target == null || !mounted) return;
+
+    final targetId = (target['id'] ?? '').trim();
+    final targetEmail = (target['email'] ?? '').trim().toLowerCase();
+    final targetName = (target['name'] ?? '').trim().toLowerCase();
+
+    Map<String, String>? matched;
+    if (targetId.isNotEmpty) {
+      for (final u in _usersList) {
+        if ((u['id'] ?? '').trim() == targetId) {
+          matched = u;
+          break;
+        }
+      }
+    }
+    if (matched == null && targetEmail.isNotEmpty) {
+      for (final u in _usersList) {
+        if ((u['email'] ?? '').trim().toLowerCase() == targetEmail) {
+          matched = u;
+          break;
+        }
+      }
+    }
+    if (matched == null && targetName.isNotEmpty) {
+      for (final u in _usersList) {
+        if ((u['name'] ?? '').trim().toLowerCase() == targetName) {
+          matched = u;
+          break;
+        }
+      }
+    }
+
+    _openUserFolder(matched ?? target);
+  }
+
+  bool _itemBelongsToUser(
+    Map<String, dynamic> item, {
+    required String userName,
+    String userId = '',
+  }) {
+    final itemUserId = (item['userId'] ?? '').toString().trim();
+    if (userId.isNotEmpty && itemUserId.isNotEmpty) {
+      return itemUserId == userId;
+    }
+    final itemUserName = (item['userName'] ?? '').toString().trim().toLowerCase();
+    return itemUserName.isNotEmpty &&
+        itemUserName == userName.trim().toLowerCase();
   }
 
   static bool _isDummyUser(String email, String id) {
@@ -199,11 +291,12 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
     setState(() {
       _usersList
         ..clear()
-        ..addAll(loadedUsers);
+        ..addAll(AdminService.deduplicateUsers(loadedUsers));
       _allItems
         ..clear()
         ..addAll(items);
     });
+    _applyInitialUserIfNeeded();
     await _refreshServerData(prefs: prefs);
   }
 
@@ -223,6 +316,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
     return {
       'id': 'report_$serverId',
       'serverId': serverId,
+      'userId': (report['user_id'] ?? report['user']?['id'] ?? '').toString(),
       'judul': report['judul'] ?? report['title'] ?? 'Laporan Kegiatan',
       'tipe': 'Laporan',
       'kategori': _normalizeCategory(
@@ -247,6 +341,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
     return {
       'id': 'material_$serverId',
       'serverId': serverId,
+      'userId': (material['user_id'] ?? material['user']?['id'] ?? '').toString(),
       'judul': material['title'] ?? 'Materi Penyuluhan',
       'tipe': 'Materi',
       'kategori': _normalizeCategory(
@@ -412,13 +507,14 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
       if (users != null) {
         _usersList
           ..clear()
-          ..addAll(users);
+          ..addAll(AdminService.deduplicateUsers(users));
       }
       _loadErrorMessage = errors.isEmpty
           ? null
           : 'Sebagian data gagal dimuat dari server; data cache digunakan untuk bagian yang gagal. ${errors.join(' ')}';
       _isLoading = false;
     });
+    _applyInitialUserIfNeeded();
 
     await _persistArchives();
     if (users != null) {
@@ -1089,8 +1185,10 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
 
     return users.map((user) {
       final userName = user['name'] ?? 'Penyuluh';
-      final userDocs =
-          _allItems.where((e) => e['userName'] == userName).toList();
+      final userId = user['id'] ?? '';
+      final userDocs = _allItems
+          .where((e) => _itemBelongsToUser(e, userName: userName, userId: userId))
+          .toList();
       final countLaporan =
           userDocs.where((e) => e['tipe'] == 'Laporan').length;
       final countJadwal =
@@ -1115,17 +1213,7 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
-          onTap: () {
-            setState(() {
-              _openedFolder = {
-                'folderType': 'user',
-                'title': 'Folder $userName',
-                'subtitle':
-                    'NIP: ${user['nip'] ?? '-'} • Wilayah: ${user['wilayah'] ?? '-'}',
-                'filterKey': userName,
-              };
-            });
-          },
+          onTap: () => _openUserFolder(user),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -1270,12 +1358,17 @@ class _AdminFolderPageState extends State<AdminFolderPage> {
   Widget _buildOpenedUserFolderView(Map<String, dynamic> folder) {
     final isUserFolder = folder['folderType'] == 'user';
     final filterKey = (folder['filterKey'] ?? '').toString();
+    final filterUserId = (folder['userId'] ?? '').toString();
     final screenWidth = MediaQuery.of(context).size.width;
     final horizontalPad = screenWidth >= 760 ? 28.0 : 18.0;
 
     final docs = _allItems.where((item) {
       return isUserFolder
-          ? item['userName'] == filterKey
+          ? _itemBelongsToUser(
+              item,
+              userName: filterKey,
+              userId: filterUserId,
+            )
           : item['kategori'] == filterKey;
     }).toList();
 

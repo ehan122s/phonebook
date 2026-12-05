@@ -97,6 +97,7 @@ Route::middleware('auth.api')->group(function () {
 
 Route::get('/materials', [MaterialController::class, 'index']);
 Route::get('/materials/{id}', [MaterialController::class, 'show'])->whereNumber('id');
+Route::get('/materials/{id}/preview', [MaterialController::class, 'preview'])->whereNumber('id');
 Route::get('/materials/{id}/download', [MaterialController::class, 'download'])->whereNumber('id');
 
 Route::middleware('auth.api')->group(function () {
@@ -205,7 +206,9 @@ Route::middleware('auth.api')->group(function () {
 |--------------------------------------------------------------------------
 */
 
-Route::post('/register', [AuthController::class, 'register']);
+Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
+Route::post('/email/verify-code', [AuthController::class, 'verifyEmailCode'])->middleware('throttle:10,1');
+Route::post('/email/resend-code', [AuthController::class, 'resendVerificationCode'])->middleware('throttle:6,1');
 Route::post('/login', [AuthController::class, 'login']);
 Route::post('/auth/google', [AuthController::class, 'googleAuth']);
 Route::post('/google-check', [AuthController::class, 'googleCheck']);

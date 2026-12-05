@@ -24,7 +24,7 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
     final port = server.port;
     final redirectUri = 'http://localhost:$port';
 
-    // 2. Susun URL Google OAuth 2.0 resmi
+    // 2. Susun URL Google OAuth 2.0 resmi (Authorization Code flow)
     final authUrl = Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
       'client_id': ApiConstants.googleClientIdWeb,
       'redirect_uri': redirectUri,
@@ -75,18 +75,34 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
       );
     }
 
-    // 4. Tunggu respons dari Google OAuth callback
-    final request = await server.first.timeout(
-      const Duration(minutes: 2),
-      onTimeout: () => throw Exception('Waktu login habis atau dibatalkan.'),
-    );
+    // 4. Tunggu respons dari Google/Supabase OAuth callback
+    String? code;
+    String? accessToken;
+    String? providerToken;
+    String? idToken;
+    String? error;
 
-    final code = request.uri.queryParameters['code'];
-    final error = request.uri.queryParameters['error'];
+    await Future(() async {
+      await for (final request in server!) {
+        if (request.uri.path == '/favicon.ico') {
+          request.response.statusCode = HttpStatus.noContent;
+          await request.response.close();
+          continue;
+        }
 
-    request.response.headers.contentType = ContentType.html;
-    if (code != null) {
-      request.response.write('''
+        final params = request.uri.queryParameters;
+        code = params['code'];
+        accessToken = params['access_token'];
+        providerToken = params['provider_token'];
+        idToken = params['id_token'];
+        error = params['error_description'] ?? params['error'];
+
+        final isSuccess =
+            code != null || (accessToken != null && accessToken!.isNotEmpty);
+
+        request.response.headers.contentType = ContentType.html;
+        if (isSuccess) {
+          request.response.write('''
 <!DOCTYPE html>
 <html>
 <head>
@@ -107,8 +123,8 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
 </body>
 </html>
 ''');
-    } else {
-      request.response.write('''
+        } else {
+          request.response.write('''
 <!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><title>Login Gagal</title></head>
@@ -118,45 +134,66 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
 </body>
 </html>
 ''');
-    }
-    await request.response.close();
-
-    if (code == null) {
-      throw Exception(error ?? 'Kode otorisasi Google tidak ditemukan');
-    }
-
-    // 5. Tukar kode otorisasi dengan Access Token ke endpoint resmi Google
-    final tokenRequestBody = <String, String>{
-      'code': code,
-      'client_id': ApiConstants.googleClientIdWeb,
-      'redirect_uri': redirectUri,
-      'grant_type': 'authorization_code',
-    };
-    if (ApiConstants.googleClientSecret.isNotEmpty) {
-      tokenRequestBody['client_secret'] = ApiConstants.googleClientSecret;
-    }
-
-    final tokenResponse = await http.post(
-      Uri.parse('https://oauth2.googleapis.com/token'),
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: tokenRequestBody,
+        }
+        await request.response.close();
+        break;
+      }
+    }).timeout(
+      const Duration(minutes: 2),
+      onTimeout: () => throw Exception('Waktu login habis atau dibatalkan.'),
     );
 
-    final tokenData = jsonDecode(tokenResponse.body);
-    final accessToken = tokenData['access_token'];
-
-    if (accessToken == null) {
-      final errDesc =
-          tokenData['error_description'] ??
-          tokenData['error'] ??
-          'Gagal otentikasi Google Token';
-      throw Exception(errDesc);
+    if (code == null && (accessToken == null || accessToken!.isEmpty)) {
+      throw Exception(error ?? 'Token otorisasi Google tidak ditemukan');
     }
 
-    // 6. Ambil profil pengguna resmi dari Google UserInfo API
+    // 5. Tukar kode otorisasi dengan Access Token jika menggunakan Authorization Code flow
+    if (accessToken == null || accessToken!.isEmpty) {
+      final tokenRequestBody = <String, String>{
+        'code': code!,
+        'client_id': ApiConstants.googleClientIdWeb,
+        'redirect_uri': redirectUri,
+        'grant_type': 'authorization_code',
+      };
+      if (ApiConstants.googleClientSecret.isNotEmpty) {
+        tokenRequestBody['client_secret'] = ApiConstants.googleClientSecret;
+      }
+
+      final tokenResponse = await http.post(
+        Uri.parse('https://oauth2.googleapis.com/token'),
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: tokenRequestBody,
+      );
+
+      final tokenData = jsonDecode(tokenResponse.body);
+      accessToken = tokenData['access_token']?.toString();
+      idToken = (tokenData['id_token'] ?? '').toString();
+
+      if (accessToken == null || accessToken!.isEmpty) {
+        final errDesc =
+            (tokenData['error_description'] ??
+                    tokenData['error'] ??
+                    'Gagal otentikasi Google Token')
+                .toString();
+        if (errDesc.contains('client_secret is missing')) {
+          throw Exception(
+            'GOOGLE_CLIENT_SECRET belum disetel pada build Desktop. '
+            'Jalankan dengan --dart-define=GOOGLE_CLIENT_SECRET=<secret> '
+            'atau gunakan OAuth Client tipe Desktop app.',
+          );
+        }
+        throw Exception(errDesc);
+      }
+    }
+
+    // 6. Ambil profil pengguna dari Google UserInfo API
+    final googleAccessToken = (providerToken != null && providerToken!.isNotEmpty)
+        ? providerToken!
+        : accessToken!;
+
     final userinfoResponse = await http.get(
       Uri.parse('https://www.googleapis.com/oauth2/v2/userinfo'),
-      headers: {'Authorization': 'Bearer $accessToken'},
+      headers: {'Authorization': 'Bearer $googleAccessToken'},
     );
 
     final userInfo = jsonDecode(userinfoResponse.body);
@@ -165,12 +202,16 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
     final id = (userInfo['id'] ?? '').toString();
     final picture = (userInfo['picture'] ?? '').toString();
 
+    if (email.isEmpty) {
+      throw Exception('Gagal mengambil email akun Google.');
+    }
+
     return {
       'email': email,
       'name': name,
       'google_id': id,
       'avatar': picture,
-      'id_token': (tokenData['id_token'] ?? '').toString(),
+      'id_token': (idToken ?? '').toString(),
     };
   } catch (e) {
     debugPrint('Desktop Google OAuth error: $e');

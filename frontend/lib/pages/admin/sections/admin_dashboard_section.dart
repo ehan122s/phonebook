@@ -161,11 +161,9 @@ class AdminDashboardSection extends StatelessWidget {
   }
 
   Widget _buildWelcomeHeader(BuildContext context) {
-    final topPadding = isWideScreen ? 0.0 : MediaQuery.of(context).padding.top;
-
     return Container(
       width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 215),
+      constraints: const BoxConstraints(minHeight: 195),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -201,7 +199,7 @@ class AdminDashboardSection extends StatelessWidget {
             Padding(
               padding: EdgeInsets.fromLTRB(
                 isWideScreen ? 28 : 22,
-                topPadding + 22,
+                22,
                 isWideScreen ? 28 : 22,
                 26,
               ),
@@ -211,30 +209,6 @@ class AdminDashboardSection extends StatelessWidget {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (!isWideScreen)
-                        Builder(
-                          builder: (ctx) => InkWell(
-                            onTap: () => Scaffold.of(ctx).openDrawer(),
-                            borderRadius: BorderRadius.circular(14),
-                            child: Container(
-                              width: 44,
-                              height: 44,
-                              margin: const EdgeInsets.only(right: 12),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.24),
-                                ),
-                              ),
-                              child: const Icon(
-                                Icons.menu_rounded,
-                                color: Colors.white,
-                                size: 24,
-                              ),
-                            ),
-                          ),
-                        ),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -302,10 +276,10 @@ class AdminDashboardSection extends StatelessWidget {
                         children: [
                           InkWell(
                             onTap: onRefresh,
-                            borderRadius: BorderRadius.circular(24),
+                            borderRadius: BorderRadius.circular(20),
                             child: Container(
-                              width: 44,
-                              height: 44,
+                              width: 38,
+                              height: 38,
                               decoration: BoxDecoration(
                                 color: Colors.white.withValues(alpha: 0.92),
                                 shape: BoxShape.circle,
@@ -322,17 +296,17 @@ class AdminDashboardSection extends StatelessWidget {
                                     ? Icons.sync_rounded
                                     : Icons.refresh_rounded,
                                 color: AdminTheme.kPrimary,
-                                size: 22,
+                                size: 19,
                               ),
                             ),
                           ),
                           const SizedBox(width: 8),
                           InkWell(
                             onTap: onLogout,
-                            borderRadius: BorderRadius.circular(24),
+                            borderRadius: BorderRadius.circular(20),
                             child: Container(
-                              width: 44,
-                              height: 44,
+                              width: 38,
+                              height: 38,
                               decoration: BoxDecoration(
                                 color: Colors.white.withValues(alpha: 0.92),
                                 shape: BoxShape.circle,
@@ -347,7 +321,7 @@ class AdminDashboardSection extends StatelessWidget {
                               child: const Icon(
                                 Icons.logout_rounded,
                                 color: Color(0xFFD32F2F),
-                                size: 20,
+                                size: 18,
                               ),
                             ),
                           ),
@@ -390,23 +364,29 @@ class AdminDashboardSection extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.bar_chart_rounded,
-                    color: t.primaryAccent,
-                    size: 24,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Ringkasan Sistem',
-                    style: TextStyle(
-                      fontSize: 18.5,
-                      fontWeight: FontWeight.w700,
-                      color: t.textPrimary,
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.bar_chart_rounded,
+                      color: t.primaryAccent,
+                      size: 24,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Ringkasan Sistem',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 18.5,
+                          fontWeight: FontWeight.w700,
+                          color: t.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               InkWell(
                 onTap: () => onSelectMenu(1),
@@ -772,12 +752,17 @@ class AdminDashboardSection extends StatelessWidget {
                               color: t.primaryAccent,
                             ),
                             const SizedBox(width: 4),
-                            Text(
-                              lap['pelapor'] ?? '-',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: t.textPrimary,
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 180),
+                              child: Text(
+                                lap['pelapor'] ?? '-',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: t.textPrimary,
+                                ),
                               ),
                             ),
                           ],
@@ -811,11 +796,16 @@ class AdminDashboardSection extends StatelessWidget {
                               color: AdminTheme.kSecondary,
                             ),
                             const SizedBox(width: 3),
-                            Text(
-                              lap['lokasi'] ?? 'CDK Wilayah Garut',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: t.textSecondary,
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 200),
+                              child: Text(
+                                lap['lokasi'] ?? 'CDK Wilayah Garut',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: t.textSecondary,
+                                ),
                               ),
                             ),
                           ],
@@ -826,12 +816,16 @@ class AdminDashboardSection extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'Kategori: ${lap['kategori'] ?? 'Penyuluhan'}',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                            color: t.textSecondary,
+                        Expanded(
+                          child: Text(
+                            'Kategori: ${lap['kategori'] ?? 'Penyuluhan'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: t.textSecondary,
+                            ),
                           ),
                         ),
                         if (status != 'Selesai')

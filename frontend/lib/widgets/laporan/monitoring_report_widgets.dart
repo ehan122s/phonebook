@@ -666,17 +666,61 @@ class _LiveCalculationPanel extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              _MetricCell(label: 'Target', value: calc.formattedTarget),
-              _MetricCell(label: 'Hasil Aktual', value: calc.formattedActual),
-              _MetricCell(
-                label: 'Capaian',
-                value: calc.formattedPercentage,
-                highlight: true,
-              ),
-              _MetricCell(label: 'Sisa Target', value: calc.formattedRemaining),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 420) {
+                return Column(
+                  children: [
+                    Row(
+                      children: [
+                        _MetricCell(
+                          label: 'Target',
+                          value: calc.formattedTarget,
+                        ),
+                        const SizedBox(width: 8),
+                        _MetricCell(
+                          label: 'Hasil Aktual',
+                          value: calc.formattedActual,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        _MetricCell(
+                          label: 'Capaian',
+                          value: calc.formattedPercentage,
+                          highlight: true,
+                        ),
+                        const SizedBox(width: 8),
+                        _MetricCell(
+                          label: 'Sisa Target',
+                          value: calc.formattedRemaining,
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  _MetricCell(label: 'Target', value: calc.formattedTarget),
+                  _MetricCell(
+                    label: 'Hasil Aktual',
+                    value: calc.formattedActual,
+                  ),
+                  _MetricCell(
+                    label: 'Capaian',
+                    value: calc.formattedPercentage,
+                    highlight: true,
+                  ),
+                  _MetricCell(
+                    label: 'Sisa Target',
+                    value: calc.formattedRemaining,
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 8),
           Text(

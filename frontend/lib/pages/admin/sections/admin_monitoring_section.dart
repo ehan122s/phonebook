@@ -6,6 +6,7 @@ import '../widgets/admin_monitoring_comparison_card.dart';
 class AdminMonitoringSection extends StatelessWidget {
   final bool isWideScreen;
   final bool isLoading;
+  final String? errorMessage;
   final Map<String, dynamic> summary;
   final List<dynamic> reports;
   final List<dynamic> periodStats;
@@ -29,6 +30,7 @@ class AdminMonitoringSection extends StatelessWidget {
     super.key,
     required this.isWideScreen,
     required this.isLoading,
+    this.errorMessage,
     required this.summary,
     required this.reports,
     required this.periodStats,
@@ -120,6 +122,79 @@ class AdminMonitoringSection extends StatelessWidget {
         ),
         children: [
           if (isLoading) const LinearProgressIndicator(minHeight: 2),
+          if (errorMessage != null && errorMessage!.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: t.isDark
+                    ? const Color(0xFF331E1E)
+                    : const Color(0xFFFDECEA),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: const Color(0xFFD32F2F).withValues(alpha: 0.4),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    color: Color(0xFFD32F2F),
+                    size: 22,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Gagal Memuat Data Monitoring',
+                          style: TextStyle(
+                            color: Color(0xFFD32F2F),
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          errorMessage!,
+                          style: TextStyle(
+                            color: t.textPrimary,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: isLoading ? null : () => onRefresh(),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFD32F2F),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: const Text(
+                      'Coba Lagi',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 10,
@@ -180,6 +255,10 @@ class AdminMonitoringSection extends StatelessWidget {
                   : width >= 520
                   ? 2
                   : 1;
+              const spacing = 10.0;
+              final cardWidth =
+                  (width - spacing * (crossAxisCount - 1) - 0.5) /
+                  crossAxisCount;
               final cards = [
                 _statCard(
                   t,
@@ -217,14 +296,12 @@ class AdminMonitoringSection extends StatelessWidget {
                   Colors.green,
                 ),
               ];
-              return GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: crossAxisCount,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: crossAxisCount == 1 ? 3.4 : 2.5,
-                children: cards,
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: cards
+                    .map((card) => SizedBox(width: cardWidth, child: card))
+                    .toList(),
               );
             },
           ),
@@ -271,17 +348,63 @@ class AdminMonitoringSection extends StatelessWidget {
                       : null);
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  title: Text(report['title']?.toString() ?? 'Laporan'),
-                  subtitle: Text(
-                    '${user['name'] ?? 'Pengguna'} • ${report['location'] ?? '-'}\n'
-                    'Koordinat: ${latitude ?? '-'}, ${longitude ?? '-'}',
-                  ),
-                  trailing: TextButton(
-                    onPressed: () => onUpdateReportStatus(report),
-                    child: Text(
-                      _statusLabel(report['status']?.toString() ?? 'draft'),
-                    ),
+                color: t.cardBg,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: t.borderColor),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              report['title']?.toString() ?? 'Laporan',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14.5,
+                                color: t.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${user['name'] ?? 'Pengguna'} • ${report['location'] ?? '-'}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: t.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Koordinat: ${latitude ?? '-'}, ${longitude ?? '-'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: t.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () => onUpdateReportStatus(report),
+                        child: Text(
+                          _statusLabel(
+                            report['status']?.toString() ?? 'draft',
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               );
