@@ -37,6 +37,14 @@ class ReportPhotoService
         $fileName = $resolved['file_name'];
         $mimeType = $resolved['mime_type'];
         $fileSize = strlen($binary);
+        $binaryHash = hash('sha256', $binary);
+        $dedupCacheKey = "report_photo_dedup_{$report->id}_{$binaryHash}";
+
+        // Cegah duplikasi foto identik pada laporan yang sama (mis. akibat retry/double-submit)
+        $existingPhoto = $this->findDuplicatePhoto($report, $dedupCacheKey, $binaryHash, $fileSize, $mimeType);
+        if ($existingPhoto !== null) {
+            return $existingPhoto;
+        }
 
         $photoPath = 'reports/' . $fileName;
         $imagekitUrl = null;
@@ -106,6 +114,7 @@ class ReportPhotoService
         }
 
         $reportPhoto = ReportPhoto::create($photoData);
+        Cache::put($dedupCacheKey, $reportPhoto->id, now()->addDays(7));
 
         if (($report->latitude === null || $report->longitude === null)
             && !empty($meta['latitude'])
@@ -118,6 +127,59 @@ class ReportPhotoService
         }
 
         return $reportPhoto;
+    }
+
+    /**
+     * Cari foto duplikat yang sudah tersimpan untuk laporan yang sama (idempoten saat retry).
+     */
+    private function findDuplicatePhoto(
+        Report $report,
+        string $dedupCacheKey,
+        string $binaryHash,
+        int $fileSize,
+        string $mimeType
+    ): ?ReportPhoto {
+        try {
+            $cachedId = Cache::get($dedupCacheKey);
+            if ($cachedId) {
+                $cachedPhoto = ReportPhoto::where('report_id', $report->id)->find($cachedId);
+                if ($cachedPhoto) {
+                    return $cachedPhoto;
+                }
+            }
+
+            $columns = $this->getPhotoColumns();
+            if (in_array('file_size', $columns, true)) {
+                $recentQuery = $report->photos()
+                    ->where('file_size', $fileSize)
+                    ->where('created_at', '>=', now()->subMinutes(5));
+
+                if (in_array('mime_type', $columns, true)) {
+                    $recentQuery->where('mime_type', $mimeType);
+                }
+
+                $candidate = $recentQuery->orderByDesc('id')->first();
+                if ($candidate) {
+                    if (
+                        ($candidate->storage_provider ?? '') === 'local'
+                        && !empty($candidate->photo)
+                        && Storage::disk('public')->exists($candidate->photo)
+                    ) {
+                        $existingContent = Storage::disk('public')->get($candidate->photo);
+                        if (hash('sha256', (string) $existingContent) !== $binaryHash) {
+                            return null;
+                        }
+                    }
+
+                    Cache::put($dedupCacheKey, $candidate->id, now()->addDays(7));
+                    return $candidate;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Jangan gagalkan upload jika pengecekan cache/dedup bermasalah
+        }
+
+        return null;
     }
 
     /**

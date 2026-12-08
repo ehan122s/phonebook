@@ -1369,51 +1369,98 @@ class ReportDocumentExporter {
     return null;
   }
 
-  /// Mengambil SELURUH data biner foto lampiran kegiatan yang tercatat pada laporan.
-  /// Diproses secara paralel menggunakan [Future.wait] dengan timeout ketat 5 detik.
-  static Future<List<Uint8List>> resolveAllPhotoBytes(
-    Map<String, dynamic> laporan,
-  ) async {
-    final List<dynamic> candidates = [];
-
-    // 1. Laporan offline / file lokal
-    if (laporan['localPhotoPath'] != null) {
-      candidates.add(laporan['localPhotoPath']);
+  static String _photoCandidateKey(dynamic item) {
+    if (item == null) return '';
+    if (item is Map) {
+      final id = item['id']?.toString().trim() ?? '';
+      if (id.isNotEmpty) return 'id:$id';
+      for (final k in const [
+        'imagekit_url',
+        'url',
+        'photo',
+        'local_path',
+        'localPhotoPath',
+        'photo_url',
+        'file_path',
+        'photo_base64',
+        'base64',
+      ]) {
+        final v = item[k]?.toString().trim() ?? '';
+        if (v.isNotEmpty) return 'val:$v';
+      }
+      return '';
     }
-    if (laporan['photo_base64'] != null) {
-      candidates.add(laporan['photo_base64']);
-    }
+    return 'val:${item.toString().trim()}';
+  }
 
-    // 2. Relasi 'photos' dari server backend
-    if (laporan['photos'] is List && (laporan['photos'] as List).isNotEmpty) {
-      for (final item in (laporan['photos'] as List)) {
-        if (item != null) candidates.add(item);
+  static List<dynamic> _deduplicateCandidates(Iterable<dynamic> rawCandidates) {
+    final seen = <String>{};
+    final result = <dynamic>[];
+    for (final item in rawCandidates) {
+      if (item == null) continue;
+      if (item is String && item.trim().isEmpty) continue;
+      final key = _photoCandidateKey(item);
+      if (key.isEmpty || seen.add(key)) {
+        result.add(item);
       }
     }
+    return result;
+  }
 
-    // 3. Field legacy 'foto'
-    if (laporan['foto'] != null && laporan['foto'].toString().trim().isNotEmpty) {
-      candidates.add(laporan['foto']);
-    }
-
-    if (candidates.isEmpty) return [];
-
-    // Unduh seluruh foto secara paralel
-    final results = await Future.wait(candidates.map(_resolveSinglePhoto));
-
+  static List<Uint8List> _deduplicatePhotoBytes(List<Uint8List?> results) {
     final List<Uint8List> validBytes = [];
     for (final b in results) {
       if (b != null && b.isNotEmpty) {
-        final isDup = validBytes.any((exist) =>
-            exist.length == b.length &&
-            exist.take(16).toList().toString() == b.take(16).toList().toString());
+        final isDup = validBytes.any(
+          (exist) => exist.length == b.length && listEquals(exist, b),
+        );
         if (!isDup) {
           validBytes.add(b);
         }
       }
     }
-
     return validBytes;
+  }
+
+  /// Mengambil SELURUH data biner foto lampiran kegiatan yang tercatat pada laporan.
+  /// Diproses secara paralel menggunakan [Future.wait] dengan timeout ketat 5 detik.
+  ///
+  /// Prioritas sumber:
+  /// 1. Relasi `photos` (sumber otoritatif multi-foto dari backend/lokal).
+  /// 2. Fallback field tunggal (`localPhotoPath`, `photo_base64`, `foto`) hanya jika
+  ///    `photos` kosong atau gagal diunduh (mis. saat offline).
+  static Future<List<Uint8List>> resolveAllPhotoBytes(
+    Map<String, dynamic> laporan,
+  ) async {
+    // 1. Prioritaskan relasi 'photos' agar foto yang sama tidak diambil ulang dari field fallback
+    if (laporan['photos'] is List && (laporan['photos'] as List).isNotEmpty) {
+      final primaryCandidates = _deduplicateCandidates(
+        laporan['photos'] as List,
+      );
+      if (primaryCandidates.isNotEmpty) {
+        final primaryResults = await Future.wait(
+          primaryCandidates.map(_resolveSinglePhoto),
+        );
+        final primaryBytes = _deduplicatePhotoBytes(primaryResults);
+        if (primaryBytes.isNotEmpty) {
+          return primaryBytes;
+        }
+      }
+    }
+
+    // 2. Fallback tunggal (laporan offline, draft lama, atau saat URL server gagal diakses)
+    final fallbackCandidates = _deduplicateCandidates([
+      laporan['localPhotoPath'],
+      laporan['photo_base64'],
+      laporan['foto'],
+    ]);
+
+    if (fallbackCandidates.isEmpty) return [];
+
+    final fallbackResults = await Future.wait(
+      fallbackCandidates.map(_resolveSinglePhoto),
+    );
+    return _deduplicatePhotoBytes(fallbackResults);
   }
 
   /// Mengambil data biner foto pertama (untuk backwards-compatibility).

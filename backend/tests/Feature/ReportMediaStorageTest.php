@@ -371,4 +371,57 @@ class ReportMediaStorageTest extends TestCase
         Http::assertSent(fn ($req) => $req->method() === 'DELETE' && str_contains($req->url(), 'api.imagekit.io/v1/files/ik_cascade_1'));
         Http::assertSent(fn ($req) => $req->method() === 'DELETE' && str_contains($req->url(), '/storage/v1/object/reports'));
     }
+
+    public function test_retrying_identical_photo_upload_does_not_create_duplicate_record(): void
+    {
+        $uploadCalls = 0;
+        Http::fake([
+            'https://upload.imagekit.io/api/v1/files/upload' => function () use (&$uploadCalls) {
+                $uploadCalls++;
+                return Http::response([
+                    'fileId' => "ik_dedup_{$uploadCalls}",
+                    'url' => "https://ik.imagekit.io/testphonebook/phonebook/reports/dedup_{$uploadCalls}.png",
+                    'name' => "dedup_{$uploadCalls}.png",
+                    'size' => 68,
+                ], 200);
+            },
+        ]);
+
+        Sanctum::actingAs($this->user1);
+        $report = Report::create([
+            'user_id' => $this->user1->id,
+            'title' => 'Laporan Uji Idempoten Foto',
+            'activity_date' => '2026-11-26',
+            'location' => 'Garut',
+            'status' => 'terkirim',
+        ]);
+
+        $png1 = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+        $png2 = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+
+        // Upload pertama berhasil -> 1 record
+        $res1 = $this->post("/api/reports/{$report->id}/photos", [
+            'photo' => UploadedFile::fake()->createWithContent('foto_a.png', $png1),
+        ], ['Accept' => 'application/json']);
+        $res1->assertStatus(201);
+        $photo1Id = $res1->json('data.id');
+
+        // Upload ulang foto yang identik (retry/double-submit) -> mengembalikan record yang sama, tidak menduplikasi
+        $resRetry = $this->post("/api/reports/{$report->id}/photos", [
+            'photo' => UploadedFile::fake()->createWithContent('foto_a_retry.png', $png1),
+        ], ['Accept' => 'application/json']);
+        $resRetry->assertStatus(201);
+        $this->assertEquals($photo1Id, $resRetry->json('data.id'));
+        $this->assertEquals(1, ReportPhoto::where('report_id', $report->id)->count());
+        $this->assertEquals(1, $uploadCalls);
+
+        // Upload foto kedua yang berbeda -> tetap tersimpan sebagai record kedua
+        $res2 = $this->post("/api/reports/{$report->id}/photos", [
+            'photo' => UploadedFile::fake()->createWithContent('foto_b.png', $png2),
+        ], ['Accept' => 'application/json']);
+        $res2->assertStatus(201);
+        $this->assertNotEquals($photo1Id, $res2->json('data.id'));
+        $this->assertEquals(2, ReportPhoto::where('report_id', $report->id)->count());
+        $this->assertEquals(2, $uploadCalls);
+    }
 }

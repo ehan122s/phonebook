@@ -255,5 +255,74 @@ void main() {
 
       _assertValidPdfXref(pdfBytes);
     });
+
+    test('5. resolveAllPhotoBytes does not duplicate when photos + localPhotoPath/photo_base64 have different byte sizes', () async {
+      // Simulasi foto lokal sebelum kompresi ulang (ukuran berbeda) + foto di relasi photos
+      final localVariant = _makeTestPhoto(width: 300, height: 200, r: 36, g: 92, b: 58);
+      final serverVariant = _makeTestPhoto(width: 240, height: 160, r: 36, g: 92, b: 58);
+
+      final localDataUri = 'data:image/jpeg;base64,${base64Encode(localVariant.jpegBytes)}';
+      final serverDataUri = 'data:image/jpeg;base64,${base64Encode(serverVariant.jpegBytes)}';
+
+      final report = {
+        ..._sampleReport(),
+        'localPhotoPath': localDataUri,
+        'photo_base64': localDataUri,
+        'foto': serverDataUri,
+        'photos': [
+          {
+            'id': 101,
+            'url': serverDataUri,
+            'photo': serverDataUri,
+          },
+        ],
+      };
+
+      final resolved = await ReportDocumentExporter.resolveAllPhotoBytes(report);
+      expect(resolved.length, 1);
+      expect(resolved.first, serverVariant.jpegBytes);
+    });
+
+    test('6. resolveAllPhotoBytes keeps 2 distinct photos in photos list and ignores fallback duplicates', () async {
+      final photoA = _makeTestPhoto(width: 200, height: 150, r: 10, g: 20, b: 30);
+      final photoB = _makeTestPhoto(width: 220, height: 160, r: 200, g: 100, b: 50);
+      final localCopyOfA = _makeTestPhoto(width: 320, height: 240, r: 10, g: 20, b: 30);
+
+      final uriA = 'data:image/jpeg;base64,${base64Encode(photoA.jpegBytes)}';
+      final uriB = 'data:image/jpeg;base64,${base64Encode(photoB.jpegBytes)}';
+      final localUriA = 'data:image/jpeg;base64,${base64Encode(localCopyOfA.jpegBytes)}';
+
+      final report = {
+        ..._sampleReport(),
+        'localPhotoPath': localUriA,
+        'photo_base64': localUriA,
+        'foto': uriA,
+        'photos': [
+          {'id': 1, 'url': uriA},
+          {'id': 2, 'url': uriB},
+          {'id': 1, 'url': uriA}, // duplikat id yang sama
+        ],
+      };
+
+      final resolved = await ReportDocumentExporter.resolveAllPhotoBytes(report);
+      expect(resolved.length, 2);
+    });
+
+    test('7. resolveAllPhotoBytes falls back to offline fields when photos list is empty without duplicating', () async {
+      final offlinePhoto = _makeTestPhoto(width: 250, height: 180, r: 50, g: 120, b: 80);
+      final offlineUri = 'data:image/jpeg;base64,${base64Encode(offlinePhoto.jpegBytes)}';
+
+      final report = {
+        ..._sampleReport(),
+        'localPhotoPath': offlineUri,
+        'photo_base64': offlineUri,
+        'foto': offlineUri,
+        'photos': <dynamic>[],
+      };
+
+      final resolved = await ReportDocumentExporter.resolveAllPhotoBytes(report);
+      expect(resolved.length, 1);
+      expect(resolved.first, offlinePhoto.jpegBytes);
+    });
   });
 }

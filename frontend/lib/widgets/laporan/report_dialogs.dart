@@ -6302,9 +6302,13 @@ Future<void> _handleSubmit({
         if (monitoringData != null && monitoringData.isNotEmpty) ...monitoringData,
         if (monitoringData != null && monitoringData.isNotEmpty)
           'monitoring_data': monitoringData,
-        'localPhotoPath': photoDataUri ?? existing?['localPhotoPath'],
+        'localPhotoPath': (serverPhotos != null && serverPhotos.isNotEmpty)
+            ? null
+            : (photoDataUri ?? existing?['localPhotoPath']),
         'foto': effectivePhoto,
-        'photo_base64': photoDataUri ?? existing?['photo_base64'] ?? '',
+        'photo_base64': (serverPhotos != null && serverPhotos.isNotEmpty)
+            ? ''
+            : (photoDataUri ?? existing?['photo_base64'] ?? ''),
         'photos':
             serverPhotos ??
             (effectivePhoto.toString().isNotEmpty
@@ -6400,10 +6404,11 @@ Future<void> _handleSubmit({
           : existingId;
 
       List<dynamic> serverPhotos = (reportData?['photos'] is List)
-          ? (reportData!['photos'] as List<dynamic>)
+          ? List<dynamic>.from(reportData!['photos'] as List<dynamic>)
           : <dynamic>[];
 
-      bool photoUploaded = photoBytes == null || serverPhotos.isNotEmpty;
+      bool photoUploaded =
+          photoBytes == null || (existingId == null && serverPhotos.isNotEmpty);
       String? photoError;
 
       if (reportId != null && photoBytes != null && !photoUploaded) {
@@ -6431,7 +6436,16 @@ Future<void> _handleSubmit({
             try {
               final pBody = jsonDecode(photoRes.body);
               if (pBody['data'] != null) {
-                serverPhotos = [pBody['data']];
+                final newPhoto = pBody['data'];
+                final newId =
+                    (newPhoto is Map) ? newPhoto['id']?.toString() : null;
+                final alreadyPresent = newId != null &&
+                    serverPhotos.any(
+                      (p) => p is Map && p['id']?.toString() == newId,
+                    );
+                if (!alreadyPresent) {
+                  serverPhotos = [...serverPhotos, newPhoto];
+                }
               }
             } catch (_) {}
           } else {

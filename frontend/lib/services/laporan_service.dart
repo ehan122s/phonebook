@@ -238,9 +238,25 @@ class LaporanService {
       final String activityDate = report['activity_date']?.toString() ?? '';
       final String rawStatus = report['status']?.toString() ?? 'draft';
 
-      final List<dynamic> rawPhotos = (report['photos'] is List)
+      final List<dynamic> rawPhotosInput = (report['photos'] is List)
           ? report['photos']
           : [];
+      final Set<String> seenPhotoKeys = <String>{};
+      final List<dynamic> rawPhotos = <dynamic>[];
+      for (final p in rawPhotosInput) {
+        if (p == null) continue;
+        String key = '';
+        if (p is Map) {
+          final id = p['id']?.toString().trim() ?? '';
+          final url = resolvePhotoUrl(p);
+          key = id.isNotEmpty ? 'id:$id' : (url.isNotEmpty ? 'url:$url' : '');
+        } else {
+          key = p.toString().trim();
+        }
+        if (key.isEmpty || seenPhotoKeys.add(key)) {
+          rawPhotos.add(p);
+        }
+      }
       final List<dynamic> rawFiles = (report['files'] is List)
           ? report['files']
           : [];

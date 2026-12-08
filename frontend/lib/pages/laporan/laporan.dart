@@ -388,6 +388,10 @@ class _LaporanPageState extends State<LaporanPage> {
             final localMatch =
                 cachedDraftMap[idStr] ?? cachedDraftMap[titleLower];
 
+            final bool hasServerPhotos =
+                (sr['photos'] is List && (sr['photos'] as List).isNotEmpty) ||
+                (sr['foto'] ?? '').toString().trim().isNotEmpty;
+
             String resolvedFoto = (sr['foto'] ?? '').toString();
             if (resolvedFoto.isEmpty && localMatch != null) {
               resolvedFoto =
@@ -405,8 +409,9 @@ class _LaporanPageState extends State<LaporanPage> {
               'photo_base64':
                   (sr['photo_base64']?.toString().isNotEmpty == true)
                   ? sr['photo_base64']
-                  : (localMatch?['photo_base64'] ?? ''),
-              'localPhotoPath': localMatch?['localPhotoPath'],
+                  : (hasServerPhotos ? '' : (localMatch?['photo_base64'] ?? '')),
+              'localPhotoPath':
+                  hasServerPhotos ? null : localMatch?['localPhotoPath'],
               'alamatGeolokasi':
                   (sr['alamatGeolokasi']?.toString().isNotEmpty == true)
                   ? sr['alamatGeolokasi']
