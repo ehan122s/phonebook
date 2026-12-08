@@ -51,15 +51,70 @@ class AiChatMessage {
   }
 }
 
+class AiUsageInfo {
+  final int dailyLimit;
+  final int usedToday;
+  final int remainingToday;
+  final String usageDate;
+  final DateTime? resetsAt;
+
+  const AiUsageInfo({
+    required this.dailyLimit,
+    required this.usedToday,
+    required this.remainingToday,
+    this.usageDate = '',
+    this.resetsAt,
+  });
+
+  bool get isExhausted => remainingToday <= 0;
+  bool get isLow => dailyLimit > 0 && remainingToday > 0 && remainingToday <= (dailyLimit * 0.2).ceil();
+  double get remainingRatio =>
+      dailyLimit <= 0 ? 0.0 : (remainingToday / dailyLimit).clamp(0.0, 1.0);
+
+  factory AiUsageInfo.fromJson(Map<String, dynamic> json) {
+    int parseInt(dynamic v, int fallback) {
+      if (v is int) return v;
+      return int.tryParse((v ?? '').toString()) ?? fallback;
+    }
+
+    final limit = parseInt(json['daily_limit'], 30).clamp(1, 10000);
+    final used = parseInt(json['used_today'], 0).clamp(0, limit * 10);
+    final remaining = parseInt(
+      json['remaining_today'],
+      (limit - used).clamp(0, limit),
+    ).clamp(0, limit);
+
+    return AiUsageInfo(
+      dailyLimit: limit,
+      usedToday: used,
+      remainingToday: remaining,
+      usageDate: (json['usage_date'] ?? '').toString(),
+      resetsAt: DateTime.tryParse((json['resets_at'] ?? '').toString()),
+    );
+  }
+}
+
+class AiRateLimitException implements Exception {
+  final String message;
+  final AiUsageInfo? usage;
+
+  const AiRateLimitException(this.message, {this.usage});
+
+  @override
+  String toString() => message;
+}
+
 class AiAgentReply {
   final String reply;
   final List<String> usedTools;
   final String model;
+  final AiUsageInfo? usage;
 
   const AiAgentReply({
     required this.reply,
     this.usedTools = const [],
     this.model = '',
+    this.usage,
   });
 }
 
@@ -191,6 +246,9 @@ class AiAgentService {
             ? (data['used_tools'] as List).map((e) => e.toString()).toList()
             : <String>[];
         final model = (data['model'] ?? '').toString();
+        final usageMap = data['usage'] is Map<String, dynamic>
+            ? data['usage'] as Map<String, dynamic>
+            : null;
 
         return AiAgentReply(
           reply: reply.isNotEmpty
@@ -198,6 +256,7 @@ class AiAgentService {
               : 'Maaf, AI belum memberikan jawaban. Silakan coba lagi.',
           usedTools: usedTools,
           model: model,
+          usage: usageMap != null ? AiUsageInfo.fromJson(usageMap) : null,
         );
       }
 
@@ -206,9 +265,16 @@ class AiAgentService {
       }
 
       if (response.statusCode == 429) {
-        throw Exception(
+        final data = decoded['data'] is Map<String, dynamic>
+            ? decoded['data'] as Map<String, dynamic>
+            : null;
+        final usageMap = data != null && data['usage'] is Map<String, dynamic>
+            ? data['usage'] as Map<String, dynamic>
+            : null;
+        throw AiRateLimitException(
           decoded['message']?.toString() ??
               'Permintaan AI terlalu banyak. Tunggu sebentar lalu coba lagi.',
+          usage: usageMap != null ? AiUsageInfo.fromJson(usageMap) : null,
         );
       }
 
@@ -228,6 +294,40 @@ class AiAgentService {
       throw Exception(
         'Koneksi ke server terganggu. Silakan coba lagi.',
       );
+    }
+  }
+
+  /// Mengambil informasi sisa & batas penggunaan AI harian dari server (`GET /api/ai/usage`).
+  Future<AiUsageInfo?> fetchUsage() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = (prefs.getString('token') ?? '').trim();
+      if (token.isEmpty ||
+          token.startsWith('offline_') ||
+          token.startsWith('google_session_')) {
+        return null;
+      }
+
+      final response = await http
+          .get(
+            Uri.parse(ApiConstants.aiUsageUrl),
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (response.statusCode != 200) return null;
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic> || decoded['success'] != true) {
+        return null;
+      }
+      final data = decoded['data'];
+      if (data is! Map<String, dynamic>) return null;
+      return AiUsageInfo.fromJson(data);
+    } catch (_) {
+      return null;
     }
   }
 }

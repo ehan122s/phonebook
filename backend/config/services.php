@@ -96,6 +96,7 @@ return [
         'fallback_model' => env('GROQ_FALLBACK_MODEL', 'llama-3.1-8b-instant'),
         'base_url' => env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'),
         'timeout' => (int) env('GROQ_TIMEOUT', 30),
+        'daily_limit' => max(1, (int) env('AI_DAILY_LIMIT', 30)),
     ],
 
 ];

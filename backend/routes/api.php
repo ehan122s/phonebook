@@ -233,6 +233,10 @@ Route::middleware('auth.api')->group(function () {
 | AI Agent (Groq API Assistant)
 |--------------------------------------------------------------------------
 */
+Route::middleware(['auth.api', 'throttle:60,1'])->group(function () {
+    Route::get('/ai/usage', [AiAgentController::class, 'usage']);
+});
+
 Route::middleware(['auth.api', 'throttle:20,1'])->group(function () {
     Route::post('/ai/chat', [AiAgentController::class, 'chat']);
 });

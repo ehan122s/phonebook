@@ -41,6 +41,7 @@ abstract final class ApiConstants {
   static String get checkAppUpdateUrl => '$baseUrl/api/app-update/check';
   static String get appUpdateHistoryUrl => '$baseUrl/api/app-update/history';
   static String get aiChatUrl => '$baseUrl/api/ai/chat';
+  static String get aiUsageUrl => '$baseUrl/api/ai/usage';
   static String get kthsUrl => '$baseUrl/api/kths';
   static String kthDetailUrl(dynamic id) => '$baseUrl/api/kths/$id';
   static String kthLegalitasUrl(dynamic kthId) => '$baseUrl/api/kths/$kthId/legalitas';

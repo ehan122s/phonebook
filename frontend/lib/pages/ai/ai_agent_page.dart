@@ -27,6 +27,8 @@ class _AiAgentPageState extends State<AiAgentPage> {
   bool _speechAvailable = false;
   String _baseTextBeforeSpeech = '';
   String? _lastFailedPrompt;
+  AiUsageInfo? _usage;
+  bool _isLoadingUsage = true;
 
   static const List<String> _starterPrompts = [
     'Rangkum laporan terbaru saya',
@@ -41,6 +43,21 @@ class _AiAgentPageState extends State<AiAgentPage> {
   void initState() {
     super.initState();
     _loadChatHistory();
+    _loadDailyUsage();
+  }
+
+  Future<void> _loadDailyUsage() async {
+    if (mounted) {
+      setState(() => _isLoadingUsage = true);
+    }
+    final usage = await AiAgentService.instance.fetchUsage();
+    if (!mounted) return;
+    setState(() {
+      if (usage != null) {
+        _usage = usage;
+      }
+      _isLoadingUsage = false;
+    });
   }
 
   @override
@@ -174,6 +191,19 @@ class _AiAgentPageState extends State<AiAgentPage> {
     final text = (overrideText ?? _inputCtrl.text).trim();
     if (text.isEmpty || _isThinking) return;
 
+    if (_usage != null && _usage!.isExhausted) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Kuota AI harian Anda (${_usage!.dailyLimit} pesan/hari) telah habis. Kuota direset pukul 00:00 WIB.',
+          ),
+          backgroundColor: const Color(0xFFC62828),
+        ),
+      );
+      return;
+    }
+
     if (overrideText == null) {
       _inputCtrl.clear();
     }
@@ -230,6 +260,9 @@ class _AiAgentPageState extends State<AiAgentPage> {
             usedTools: result.usedTools,
           ),
         ];
+        if (result.usage != null) {
+          _usage = result.usage;
+        }
         _isThinking = false;
       });
       await AiAgentService.instance.saveHistory(_messages);
@@ -238,6 +271,9 @@ class _AiAgentPageState extends State<AiAgentPage> {
       final friendlyErr = e.toString().replaceFirst('Exception: ', '').trim();
       if (!mounted) return;
       setState(() {
+        if (e is AiRateLimitException && e.usage != null) {
+          _usage = e.usage;
+        }
         _lastFailedPrompt = text;
         _messages = [
           ..._messages,
@@ -668,6 +704,13 @@ class _AiAgentPageState extends State<AiAgentPage> {
       body: SafeArea(
         child: Column(
           children: [
+            _buildDailyUsageBanner(
+              isDark: isDark,
+              surfaceColor: surfaceColor,
+              borderColor: borderColor,
+              textPrimary: textPrimary,
+              textSecondary: textSecondary,
+            ),
             Expanded(
               child: _isLoadingHistory
                   ? const Center(
@@ -715,6 +758,203 @@ class _AiAgentPageState extends State<AiAgentPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _showUsageDetailDialog() async {
+    final usage = _usage;
+    if (usage == null) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final ratioText = '${usage.usedToday} / ${usage.dailyLimit} pesan';
+        return AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.bolt_rounded, color: kPrimary),
+              SizedBox(width: 8),
+              Expanded(child: Text('Kuota Penggunaan AI Harian')),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _usageDetailRow('Terpakai Hari Ini', ratioText),
+              const SizedBox(height: 8),
+              _usageDetailRow(
+                'Sisa Kuota',
+                '${usage.remainingToday} pesan',
+                highlightColor: usage.isExhausted
+                    ? const Color(0xFFC62828)
+                    : (usage.isLow ? const Color(0xFFE65100) : kPrimary),
+              ),
+              const SizedBox(height: 8),
+              _usageDetailRow('Batas Maksimal Harian', '${usage.dailyLimit} pesan/hari'),
+              const SizedBox(height: 8),
+              _usageDetailRow('Reset Otomatis', 'Setiap pukul 00:00 WIB'),
+              const SizedBox(height: 14),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: usage.remainingRatio,
+                  minHeight: 8,
+                  backgroundColor: Colors.grey.withValues(alpha: 0.2),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    usage.isExhausted
+                        ? const Color(0xFFC62828)
+                        : (usage.isLow ? const Color(0xFFEF6C00) : kPrimary),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _loadDailyUsage();
+              },
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Segarkan'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kPrimary),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Tutup'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _usageDetailRow(String label, String value, {Color? highlightColor}) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: highlightColor,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDailyUsageBanner({
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+  }) {
+    final usage = _usage;
+    if (usage == null && !_isLoadingUsage) {
+      return const SizedBox.shrink();
+    }
+
+    final Color accentColor;
+    if (usage == null) {
+      accentColor = kPrimary;
+    } else if (usage.isExhausted) {
+      accentColor = isDark ? const Color(0xFFFF8A80) : const Color(0xFFC62828);
+    } else if (usage.isLow) {
+      accentColor = isDark ? const Color(0xFFFFB74D) : const Color(0xFFE65100);
+    } else {
+      accentColor = isDark ? const Color(0xFF81C784) : kPrimary;
+    }
+
+    return InkWell(
+      onTap: usage == null ? null : _showUsageDetailDialog,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: usage?.isExhausted == true
+              ? Colors.red.withValues(alpha: isDark ? 0.16 : 0.06)
+              : surfaceColor,
+          border: Border(bottom: BorderSide(color: borderColor)),
+        ),
+        child: usage == null
+            ? Row(
+                children: [
+                  SizedBox(
+                    width: 13,
+                    height: 13,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Memuat batas penggunaan AI harian...',
+                    style: TextStyle(fontSize: 12, color: textSecondary),
+                  ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        usage.isExhausted
+                            ? Icons.hourglass_empty_rounded
+                            : Icons.bolt_rounded,
+                        size: 16,
+                        color: accentColor,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          usage.isExhausted
+                              ? 'Kuota AI hari ini habis (${usage.usedToday}/${usage.dailyLimit}) • Reset 00:00 WIB'
+                              : 'Limit AI Harian: ${usage.remainingToday}/${usage.dailyLimit} tersisa',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: usage.isExhausted ? accentColor : textPrimary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Text(
+                        'Terpakai ${usage.usedToday}',
+                        style: TextStyle(fontSize: 11.5, color: textSecondary),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 15,
+                        color: textSecondary,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: usage.remainingRatio,
+                      minHeight: 4,
+                      backgroundColor: borderColor,
+                      valueColor: AlwaysStoppedAnimation<Color>(accentColor),
+                    ),
+                  ),
+                ],
+              ),
       ),
     );
   }
@@ -984,6 +1224,9 @@ class _AiAgentPageState extends State<AiAgentPage> {
     required Color textPrimary,
     required Color textSecondary,
   }) {
+    final isQuotaExhausted = _usage?.isExhausted == true;
+    final inputDisabled = _isThinking || isQuotaExhausted;
+
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       decoration: BoxDecoration(
@@ -1048,16 +1291,18 @@ class _AiAgentPageState extends State<AiAgentPage> {
               Expanded(
                 child: TextField(
                   controller: _inputCtrl,
-                  enabled: !_isThinking,
+                  enabled: !inputDisabled,
                   minLines: 1,
                   maxLines: 4,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => _sendMessage(),
                   style: TextStyle(fontSize: 15, color: textPrimary),
                   decoration: InputDecoration(
-                    hintText: _isListening
-                        ? 'Mendengarkan...'
-                        : 'Ketik atau tekan mic untuk bicara...',
+                    hintText: isQuotaExhausted
+                        ? 'Kuota AI hari ini habis (reset 00:00 WIB)'
+                        : (_isListening
+                            ? 'Mendengarkan...'
+                            : 'Ketik atau tekan mic untuk bicara...'),
                     hintStyle: TextStyle(fontSize: 14.5, color: textSecondary),
                     filled: true,
                     fillColor: isDark
@@ -1087,7 +1332,7 @@ class _AiAgentPageState extends State<AiAgentPage> {
                 width: 48,
                 height: 48,
                 child: IconButton.filled(
-                  onPressed: _isThinking ? null : _toggleListening,
+                  onPressed: inputDisabled ? null : _toggleListening,
                   tooltip: _isListening ? 'Hentikan Mikrofon' : 'Bicara dengan AI',
                   style: IconButton.styleFrom(
                     backgroundColor: _isListening
@@ -1110,7 +1355,7 @@ class _AiAgentPageState extends State<AiAgentPage> {
                 width: 50,
                 height: 50,
                 child: FilledButton(
-                  onPressed: _isThinking ? null : () => _sendMessage(),
+                  onPressed: inputDisabled ? null : () => _sendMessage(),
                   style: FilledButton.styleFrom(
                     backgroundColor: kPrimary,
                     foregroundColor: Colors.white,
