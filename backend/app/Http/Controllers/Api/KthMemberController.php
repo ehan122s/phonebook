@@ -5,10 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Kth;
 use App\Models\KthMember;
+use App\Services\KthLeadershipSyncService;
 use Illuminate\Http\Request;
 
 class KthMemberController extends Controller
 {
+    public function __construct(
+        private readonly KthLeadershipSyncService $leadershipSync
+    ) {}
     private function isAdmin($user): bool
     {
         return $user && strtolower((string) ($user->role ?? 'user')) === 'admin';
@@ -49,11 +53,9 @@ class KthMemberController extends Controller
             return response()->json(['success' => false, 'message' => 'Data KTH tidak ditemukan.'], 404);
         }
 
-        // Jika KTH sudah punya pengurus/daftar_anggota di profil KTH namun tabel kth_members masih kosong,
-        // sinkronkan otomatis sekali agar langsung muncul di daftar anggota & absensi.
-        if (!KthMember::where('kth_id', $kth->id)->exists()) {
-            $this->bootstrapMembersFromKth($kth);
-        }
+        // Pastikan pengurus (Ketua, Sekretaris, Bendahara) dan daftar anggota tetap tersinkron
+        // ke tabel kth_members serta kolom Informasi Data KTH.
+        $this->leadershipSync->ensureBootstrapped($kth);
 
         $query = KthMember::where('kth_id', $kth->id);
         if ($request->boolean('active_only')) {
@@ -105,13 +107,15 @@ class KthMemberController extends Controller
         $member = KthMember::create([
             'kth_id' => $kth->id,
             'user_id' => $user->id,
-            'nama_lengkap' => $validated['nama_lengkap'],
+            'nama_lengkap' => trim($validated['nama_lengkap']),
             'nomor_anggota' => $validated['nomor_anggota'] ?? null,
-            'jabatan' => $validated['jabatan'] ?? 'Anggota',
+            'jabatan' => KthLeadershipSyncService::normalizeJabatan($validated['jabatan'] ?? 'Anggota'),
             'no_telepon' => $validated['no_telepon'] ?? null,
             'alamat' => $validated['alamat'] ?? null,
             'is_active' => array_key_exists('is_active', $validated) ? (bool) $validated['is_active'] : true,
         ]);
+
+        $member = $this->leadershipSync->syncAfterMemberSave($kth, $member);
 
         return response()->json([
             'success' => true,
@@ -141,16 +145,23 @@ class KthMemberController extends Controller
             'is_active' => 'nullable|boolean',
         ]);
 
+        if (array_key_exists('nama_lengkap', $validated)) {
+            $validated['nama_lengkap'] = trim((string) $validated['nama_lengkap']);
+        }
+        if (array_key_exists('jabatan', $validated)) {
+            $validated['jabatan'] = KthLeadershipSyncService::normalizeJabatan($validated['jabatan']);
+        }
         if (array_key_exists('is_active', $validated)) {
             $validated['is_active'] = (bool) $validated['is_active'];
         }
 
         $member->update($validated);
+        $member = $this->leadershipSync->syncAfterMemberSave($member->kth, $member);
 
         return response()->json([
             'success' => true,
             'message' => 'Data anggota KTH berhasil diperbarui.',
-            'data' => $member->fresh(),
+            'data' => $member,
         ]);
     }
 
@@ -166,51 +177,19 @@ class KthMemberController extends Controller
             return response()->json(['success' => false, 'message' => 'Anggota KTH tidak ditemukan.'], 404);
         }
 
+        $kth = $member->kth;
+
         // Riwayat absensi lama tetap aman karena foreign key member_id memakai nullOnDelete
         // dan menyimpan snapshot nama/nomor/jabatan anggota.
         $member->delete();
+
+        if ($kth) {
+            $this->leadershipSync->syncAfterMemberDelete($kth);
+        }
 
         return response()->json([
             'success' => true,
             'message' => 'Anggota KTH berhasil dihapus.',
         ]);
-    }
-
-    private function bootstrapMembersFromKth(Kth $kth): void
-    {
-        $candidates = [];
-        if (!empty($kth->ketua)) {
-            $candidates[] = ['nama' => trim((string) $kth->ketua), 'jabatan' => 'Ketua'];
-        }
-        if (!empty($kth->sekretaris)) {
-            $candidates[] = ['nama' => trim((string) $kth->sekretaris), 'jabatan' => 'Sekretaris'];
-        }
-        if (!empty($kth->bendahara)) {
-            $candidates[] = ['nama' => trim((string) $kth->bendahara), 'jabatan' => 'Bendahara'];
-        }
-        if (is_array($kth->daftar_anggota)) {
-            foreach ($kth->daftar_anggota as $rawName) {
-                $name = trim((string) $rawName);
-                if ($name !== '') {
-                    $candidates[] = ['nama' => $name, 'jabatan' => 'Anggota'];
-                }
-            }
-        }
-
-        $seen = [];
-        foreach ($candidates as $c) {
-            $lower = strtolower($c['nama']);
-            if ($lower === '' || isset($seen[$lower])) {
-                continue;
-            }
-            $seen[$lower] = true;
-            KthMember::create([
-                'kth_id' => $kth->id,
-                'user_id' => $kth->user_id,
-                'nama_lengkap' => $c['nama'],
-                'jabatan' => $c['jabatan'],
-                'is_active' => true,
-            ]);
-        }
     }
 }

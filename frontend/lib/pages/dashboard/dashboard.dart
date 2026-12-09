@@ -68,11 +68,11 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
+    _userName = (_staticUserName ?? '').trim();
     // Gunakan in-memory cache jika ada sehingga navigasi tab ke Dashboard instan (0ms)
     if (_staticReports != null && _staticSchedules != null) {
       _reports = List.from(_staticReports!);
       _schedules = List.from(_staticSchedules!);
-      _userName = _staticUserName ?? '';
       _isLoadingData = false;
     }
     // Inisialisasi tunggal LocationService (digunakan bersama oleh Header & Widget Lokasi)
@@ -92,9 +92,9 @@ class _DashboardPageState extends State<DashboardPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = await TokenStorageService.getToken();
-      final savedName =
-          (prefs.getString('profil_nama') ?? prefs.getString('name') ?? '')
-              .trim();
+      final profilNama = (prefs.getString('profil_nama') ?? '').trim();
+      final accountNama = (prefs.getString('name') ?? '').trim();
+      final savedName = profilNama.isNotEmpty ? profilNama : accountNama;
       final currentUserId = (prefs.getString('user_id') ?? '').trim();
       final currentUserEmail = (prefs.getString('email') ?? '')
           .trim()
@@ -104,12 +104,22 @@ class _DashboardPageState extends State<DashboardPage> {
       final currentAccountKey = currentUserEmail.isNotEmpty
           ? currentUserEmail
           : (currentUserId.isNotEmpty ? 'uid_$currentUserId' : '');
-      if (currentAccountKey.isNotEmpty &&
+      final accountSwitched = currentAccountKey.isNotEmpty &&
           _staticUserId != null &&
-          _staticUserId != currentAccountKey) {
+          _staticUserId != currentAccountKey;
+      if (accountSwitched) {
         clearStaticCache();
         _reports = [];
         _schedules = [];
+      }
+
+      if (savedName.isNotEmpty) {
+        _staticUserName = savedName;
+      }
+      if (mounted && (savedName != _userName || accountSwitched)) {
+        setState(() {
+          _userName = savedName;
+        });
       }
 
       // FAST PATH 1: Muat jadwal dari cache lokal secara instan (<5ms) khusus akun ini
@@ -270,7 +280,7 @@ class _DashboardPageState extends State<DashboardPage> {
         _staticReports = localCombinedReports;
         _staticSchedules = loadedSchedules;
         _staticUserName = savedName;
-        _staticUserId = currentUserId;
+        _staticUserId = currentAccountKey;
       });
     } catch (e) {
       if (!mounted) return;
@@ -572,8 +582,17 @@ class _DashboardPageState extends State<DashboardPage> {
   // WIDGET BUILDERS
   // ---------------------------------------------------------------------------
 
+  String _timeGreeting() {
+    final hour = DateTime.now().hour;
+    if (hour >= 4 && hour < 11) return 'Selamat Pagi';
+    if (hour >= 11 && hour < 15) return 'Selamat Siang';
+    if (hour >= 15 && hour < 18) return 'Selamat Sore';
+    return 'Selamat Malam';
+  }
+
   Widget _buildWelcomeHeader(BuildContext context) {
     final topPadding = MediaQuery.of(context).padding.top;
+    final greetingTime = _timeGreeting();
     final greetingName = _userName.isNotEmpty
         ? 'Halo, $_userName 👋'
         : 'Selamat Datang 👋';
@@ -625,12 +644,26 @@ class _DashboardPageState extends State<DashboardPage> {
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
+                            Text(
+                              greetingTime,
+                              style: const TextStyle(
+                                color: Color(0xFFD5EBD9),
+                                fontSize: 13.5,
+                                height: 1.25,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
                             Text(
                               greetingName,
                               style: const TextStyle(
                                 color: DashboardPage.kWhite,
-                                fontSize: 24,
+                                fontSize: 22,
+                                height: 1.25,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.3,
                               ),
@@ -646,6 +679,8 @@ class _DashboardPageState extends State<DashboardPage> {
                                 height: 1.4,
                                 fontWeight: FontWeight.w400,
                               ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
@@ -1895,7 +1930,7 @@ class _ArchiveActionCard extends StatelessWidget {
                           ? const Color(0xFF81C784)
                           : DashboardPage.kPrimary),
                 elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 11),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -1903,11 +1938,15 @@ class _ArchiveActionCard extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    buttonText,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
+                  Flexible(
+                    child: Text(
+                      buttonText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 4),

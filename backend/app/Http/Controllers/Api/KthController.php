@@ -4,14 +4,15 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Kth;
-use App\Models\KthMember;
+use App\Services\KthLeadershipSyncService;
 use App\Services\KthLegalitasStorageService;
 use Illuminate\Http\Request;
 
 class KthController extends Controller
 {
     public function __construct(
-        private readonly KthLegalitasStorageService $storageService
+        private readonly KthLegalitasStorageService $storageService,
+        private readonly KthLeadershipSyncService $leadershipSync
     ) {}
 
     private function isAdmin($user): bool
@@ -67,7 +68,8 @@ class KthController extends Controller
         $validated['status_legalitas'] = $validated['status_legalitas'] ?? 'belum_lengkap';
 
         $kth = Kth::create($validated);
-        $this->syncLeadershipAndMembers($kth, $user->id);
+        $this->leadershipSync->syncFromKthForm($kth, (int) $user->id, array_keys($validated), isCreate: true);
+        $kth->refresh();
         $kth->loadCount(['legalitasDocuments', 'members', 'attendances']);
 
         return response()->json([
@@ -84,11 +86,7 @@ class KthController extends Controller
             return response()->json(['success' => false, 'message' => 'Sesi login tidak valid.'], 401);
         }
 
-        $query = Kth::with([
-            'legalitasDocuments' => fn ($q) => $q->orderByDesc('created_at'),
-            'members' => fn ($q) => $q->orderByDesc('is_active')->orderBy('nama_lengkap'),
-        ])->withCount(['legalitasDocuments', 'members', 'attendances']);
-
+        $query = Kth::query();
         if (!$this->isAdmin($user)) {
             $query->where('user_id', $user->id);
         }
@@ -100,6 +98,13 @@ class KthController extends Controller
                 'message' => 'Data KTH tidak ditemukan atau Anda tidak memiliki akses.',
             ], 404);
         }
+
+        $this->leadershipSync->ensureBootstrapped($kth);
+        $kth->refresh();
+        $kth->load([
+            'legalitasDocuments' => fn ($q) => $q->orderByDesc('created_at'),
+            'members' => fn ($q) => $q->orderByDesc('is_active')->orderBy('nama_lengkap'),
+        ])->loadCount(['legalitasDocuments', 'members', 'attendances']);
 
         return response()->json([
             'success' => true,
@@ -132,7 +137,8 @@ class KthController extends Controller
         unset($validated['user_id']);
 
         $kth->update($validated);
-        $this->syncLeadershipAndMembers($kth, $user->id);
+        $this->leadershipSync->syncFromKthForm($kth, (int) $user->id, array_keys($validated), isCreate: false);
+        $kth->refresh();
         $kth->loadCount(['legalitasDocuments', 'members', 'attendances']);
 
         return response()->json([
@@ -215,55 +221,5 @@ class KthController extends Controller
         ], [
             'nama_kth.required' => 'Nama Kelompok Tani Hutan (KTH) wajib diisi.',
         ]);
-    }
-
-    /**
-     * Otomatis mendaftarkan Ketua, Sekretaris, Bendahara, dan daftar_anggota ke tabel kth_members
-     * bila belum ada di daftar anggota KTH.
-     */
-    private function syncLeadershipAndMembers(Kth $kth, int $userId): void
-    {
-        $candidates = [];
-        if (!empty($kth->ketua)) {
-            $candidates[] = ['nama' => trim((string) $kth->ketua), 'jabatan' => 'Ketua'];
-        }
-        if (!empty($kth->sekretaris)) {
-            $candidates[] = ['nama' => trim((string) $kth->sekretaris), 'jabatan' => 'Sekretaris'];
-        }
-        if (!empty($kth->bendahara)) {
-            $candidates[] = ['nama' => trim((string) $kth->bendahara), 'jabatan' => 'Bendahara'];
-        }
-        if (is_array($kth->daftar_anggota)) {
-            foreach ($kth->daftar_anggota as $rawName) {
-                $name = trim((string) $rawName);
-                if ($name !== '') {
-                    $candidates[] = ['nama' => $name, 'jabatan' => 'Anggota'];
-                }
-            }
-        }
-
-        if (empty($candidates)) {
-            return;
-        }
-
-        $existingNames = KthMember::where('kth_id', $kth->id)
-            ->pluck('nama_lengkap')
-            ->map(fn ($n) => strtolower(trim((string) $n)))
-            ->flip();
-
-        foreach ($candidates as $c) {
-            $lower = strtolower($c['nama']);
-            if ($lower === '' || $existingNames->has($lower)) {
-                continue;
-            }
-            KthMember::create([
-                'kth_id' => $kth->id,
-                'user_id' => $userId,
-                'nama_lengkap' => $c['nama'],
-                'jabatan' => $c['jabatan'],
-                'is_active' => true,
-            ]);
-            $existingNames->put($lower, true);
-        }
     }
 }

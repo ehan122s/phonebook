@@ -90,12 +90,16 @@ class LocationHeaderBanner extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          const Text(
-                            'Kamu sedang berada di...',
-                            style: TextStyle(
-                              color: Color(0xFFD8EBD9),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
+                          const Flexible(
+                            child: Text(
+                              'Kamu sedang berada di...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Color(0xFFD8EBD9),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                           ),
                           if (isRefreshing) ...[

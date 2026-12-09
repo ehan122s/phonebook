@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../ai/ai_agent_page.dart';
@@ -20,10 +19,9 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
-  // Timing & Easing sesuai spesifikasi:
-  // Total durasi: 420ms (Page exit selesai pada ~180ms pertama, Page enter berjalan mulus hingga 420ms)
-  // Easing: cubic-bezier(0.22, 1, 0.36, 1)
-  static const Duration _transitionDuration = Duration(milliseconds: 420);
+  // Timing & Easing untuk perpindahan tab halus tanpa overlap/kedipan:
+  // Exit selesai lebih dulu di 35% awal di bawah layer tujuan, Enter masuk di atasnya.
+  static const Duration _transitionDuration = Duration(milliseconds: 280);
   static const Cubic _smoothEasing = Cubic(0.22, 1.0, 0.36, 1.0);
 
   int selectedIndex = 0;
@@ -35,7 +33,6 @@ class _HomePageState extends State<HomePage>
   late final AnimationController _transitionCtrl;
   late final Animation<double> _enterFadeAnim;
   late final Animation<double> _enterScaleAnim;
-  late final Animation<double> _enterBlurAnim;
   late final Animation<double> _exitFadeAnim;
   late final Animation<double> _exitScaleAnim;
 
@@ -50,40 +47,33 @@ class _HomePageState extends State<HomePage>
       duration: _transitionDuration,
     );
 
-    // Page Exit: ~180ms (rasio 180 / 420 ≈ 0.43)
+    // Page Exit: cepat meredup di lapisan bawah sebelum halaman tujuan penuh
     _exitFadeAnim = Tween<double>(begin: 1.0, end: 0.0).animate(
       CurvedAnimation(
         parent: _transitionCtrl,
-        curve: const Interval(0.0, 0.43, curve: _smoothEasing),
+        curve: const Interval(0.0, 0.35, curve: _smoothEasing),
       ),
     );
 
     _exitScaleAnim = Tween<double>(begin: 1.0, end: 0.985).animate(
       CurvedAnimation(
         parent: _transitionCtrl,
-        curve: const Interval(0.0, 0.43, curve: _smoothEasing),
+        curve: const Interval(0.0, 0.35, curve: _smoothEasing),
       ),
     );
 
-    // Page Enter: 420ms (Smooth Fade + Scale 0.98 -> 1.0 + Subtle Blur-to-Clear)
+    // Page Enter: muncul mulus di lapisan teratas tanpa blur-layer churn
     _enterFadeAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
         parent: _transitionCtrl,
-        curve: const Interval(0.08, 1.0, curve: _smoothEasing),
+        curve: const Interval(0.18, 1.0, curve: _smoothEasing),
       ),
     );
 
-    _enterScaleAnim = Tween<double>(begin: 0.98, end: 1.0).animate(
+    _enterScaleAnim = Tween<double>(begin: 0.985, end: 1.0).animate(
       CurvedAnimation(
         parent: _transitionCtrl,
         curve: _smoothEasing,
-      ),
-    );
-
-    _enterBlurAnim = Tween<double>(begin: 3.5, end: 0.0).animate(
-      CurvedAnimation(
-        parent: _transitionCtrl,
-        curve: const Interval(0.0, 0.75, curve: _smoothEasing),
       ),
     );
 
@@ -173,49 +163,40 @@ class _HomePageState extends State<HomePage>
     required bool isPrevious,
     required bool activeTransition,
   }) {
-    Widget content = RepaintBoundary(
-      child: ColoredBox(
-        color: bgColor,
-        child: child,
-      ),
-    );
+    final double opacity;
+    final double scale;
 
     if (!activeTransition) {
-      return content;
+      opacity = isCurrent ? 1.0 : 0.0;
+      scale = 1.0;
+    } else if (isCurrent) {
+      opacity = _enterFadeAnim.value.clamp(0.0, 1.0);
+      scale = _enterScaleAnim.value;
+    } else if (isPrevious) {
+      opacity = _exitFadeAnim.value.clamp(0.0, 1.0);
+      scale = _exitScaleAnim.value;
+    } else {
+      opacity = 0.0;
+      scale = 1.0;
     }
 
-    if (isCurrent) {
-      final double sigma = _enterBlurAnim.value;
-      if (sigma > 0.08) {
-        content = ImageFiltered(
-          imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: content,
-        );
-      }
-      return Opacity(
-        opacity: _enterFadeAnim.value.clamp(0.0, 1.0),
+    // Pertahankan struktur tree konstan agar RepaintBoundary & halaman tujuan tidak reparent saat animasi selesai.
+    return IgnorePointer(
+      ignoring: !isCurrent || activeTransition,
+      child: Opacity(
+        opacity: opacity,
         child: Transform.scale(
-          scale: _enterScaleAnim.value,
+          scale: scale,
           alignment: Alignment.center,
-          child: content,
-        ),
-      );
-    }
-
-    if (isPrevious) {
-      return IgnorePointer(
-        child: Opacity(
-          opacity: _exitFadeAnim.value.clamp(0.0, 1.0),
-          child: Transform.scale(
-            scale: _exitScaleAnim.value,
-            alignment: Alignment.center,
-            child: content,
+          child: RepaintBoundary(
+            child: ColoredBox(
+              color: bgColor,
+              child: child,
+            ),
           ),
         ),
-      );
-    }
-
-    return content;
+      ),
+    );
   }
 
   @override
@@ -244,13 +225,24 @@ class _HomePageState extends State<HomePage>
                     final bool activeTransition = _isAnimating &&
                         _previousIndex != null &&
                         _previousIndex != selectedIndex;
+                    // Render halaman tujuan (selectedIndex) paling akhir di Stack agar selalu DI ATAS
+                    // halaman keluar (_previousIndex), mencegah tab Materi menimpa sapaan Dashboard.
+                    final List<int> orderedIndices = <int>[
+                      for (int i = 0; i < _pages.length; i++)
+                        if (i != selectedIndex && i != _previousIndex) i,
+                      if (activeTransition && _previousIndex != null)
+                        _previousIndex!,
+                      selectedIndex,
+                    ];
 
                     return Stack(
                       fit: StackFit.expand,
-                      children: List<Widget>.generate(_pages.length, (index) {
+                      children: orderedIndices.map((index) {
                         final page = _pages[index];
                         if (page == null && index != selectedIndex) {
-                          return const SizedBox.shrink();
+                          return SizedBox.shrink(
+                            key: ValueKey<String>('home_tab_slot_$index'),
+                          );
                         }
 
                         final resolvedPage = _pageAt(index);
@@ -273,7 +265,7 @@ class _HomePageState extends State<HomePage>
                             ),
                           ),
                         );
-                      }),
+                      }).toList(),
                     );
                   },
                 ),

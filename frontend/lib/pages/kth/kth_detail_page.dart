@@ -620,104 +620,152 @@ class _KthDetailPageState extends State<KthDetailPage> {
     );
 
     const jabatanOpts = ['Ketua', 'Sekretaris', 'Bendahara', 'Anggota'];
-    String jabatan = jabatanOpts.contains(existingMember?['jabatan'])
-        ? existingMember!['jabatan'].toString()
-        : 'Anggota';
+    String normalizeJabatan(dynamic raw) {
+      final lower = (raw ?? '').toString().trim().toLowerCase();
+      for (final opt in jabatanOpts) {
+        if (opt.toLowerCase() == lower) return opt;
+      }
+      return 'Anggota';
+    }
+
+    String jabatan = normalizeJabatan(existingMember?['jabatan']);
     bool isActive = existingMember?['is_active'] != false;
+    final currentMemberId = existingMember?['id']?.toString();
+
+    String? findOtherActiveOfficerName(String role) {
+      if (role == 'Anggota') return null;
+      for (final m in _members) {
+        if (m['is_active'] == false) continue;
+        if (currentMemberId != null && m['id']?.toString() == currentMemberId) {
+          continue;
+        }
+        if (normalizeJabatan(m['jabatan']) == role) {
+          final nama = (m['nama_lengkap'] ?? '').toString().trim();
+          if (nama.isNotEmpty) return nama;
+        }
+      }
+      return null;
+    }
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(isEdit ? 'Edit Anggota KTH' : 'Tambah Anggota KTH'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: namaCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Lengkap *',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+        builder: (ctx, setDlg) {
+          final replacedOfficer = isActive
+              ? findOtherActiveOfficerName(jabatan)
+              : null;
+
+          return AlertDialog(
+            title: Text(isEdit ? 'Edit Anggota KTH' : 'Tambah Anggota KTH'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: namaCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Lengkap *',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: nomorCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nomor Anggota (opsional)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: nomorCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor Anggota (opsional)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: jabatan,
-                  decoration: const InputDecoration(
-                    labelText: 'Jabatan dalam Kelompok',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: jabatan,
+                    decoration: const InputDecoration(
+                      labelText: 'Jabatan dalam Kelompok',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: jabatanOpts
+                        .map((j) => DropdownMenuItem(value: j, child: Text(j)))
+                        .toList(),
+                    onChanged: (v) => setDlg(() => jabatan = v ?? 'Anggota'),
                   ),
-                  items: jabatanOpts
-                      .map((j) => DropdownMenuItem(value: j, child: Text(j)))
-                      .toList(),
-                  onChanged: (v) => setDlg(() => jabatan = v ?? 'Anggota'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: telpCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Nomor Telepon (opsional)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+                  if (replacedOfficer != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Colors.amber.shade700.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Text(
+                        '$replacedOfficer saat ini menjabat sebagai $jabatan dan akan otomatis beralih menjadi Anggota.',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: telpCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor Telepon (opsional)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: alamatCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Alamat (opsional)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: alamatCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Alamat (opsional)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Anggota Aktif'),
-                  value: isActive,
-                  activeThumbColor: _primary,
-                  onChanged: (v) => setDlg(() => isActive = v),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                if (namaCtrl.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('Nama lengkap anggota wajib diisi.')),
-                  );
-                  return;
-                }
-                Navigator.pop(ctx, true);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _primary,
-                foregroundColor: Colors.white,
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Anggota Aktif'),
+                    value: isActive,
+                    activeThumbColor: _primary,
+                    onChanged: (v) => setDlg(() => isActive = v),
+                  ),
+                ],
               ),
-              child: const Text('Simpan'),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  if (namaCtrl.text.trim().isEmpty) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(
+                        content: Text('Nama lengkap anggota wajib diisi.'),
+                      ),
+                    );
+                    return;
+                  }
+                  Navigator.pop(ctx, true);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _primary,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Simpan'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
@@ -736,6 +784,17 @@ class _KthDetailPageState extends State<KthDetailPage> {
         memberId: isEdit ? int.parse(existingMember['id'].toString()) : null,
       );
       await _refreshDetail();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isEdit
+                  ? 'Data anggota & pengurus KTH berhasil diperbarui.'
+                  : 'Anggota KTH berhasil ditambahkan.',
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -769,6 +828,11 @@ class _KthDetailPageState extends State<KthDetailPage> {
     try {
       await KthService.deleteMember(id);
       await _refreshDetail();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Anggota KTH berhasil dihapus.')),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -778,9 +842,27 @@ class _KthDetailPageState extends State<KthDetailPage> {
     }
   }
 
-  Widget _infoRow(String label, dynamic value) {
+  String _resolvePengurusDisplay(String roleName, dynamic kthColumnValue) {
+    final targetRole = roleName.toLowerCase();
+    for (final m in _members) {
+      if (m['is_active'] == false) continue;
+      final j = (m['jabatan'] ?? '').toString().trim().toLowerCase();
+      if (j == targetRole) {
+        final nama = (m['nama_lengkap'] ?? '').toString().trim();
+        if (nama.isNotEmpty) return nama;
+      }
+    }
+    final fallback = (kthColumnValue ?? '').toString().trim();
+    if (fallback.isNotEmpty && fallback != 'null') {
+      return fallback;
+    }
+    return 'Belum ditentukan';
+  }
+
+  Widget _infoRow(String label, dynamic value, {bool mutedPlaceholder = false}) {
     final str = (value ?? '').toString().trim();
     if (str.isEmpty || str == 'null') return const SizedBox.shrink();
+    final isPlaceholder = mutedPlaceholder && str == 'Belum ditentukan';
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -791,7 +873,15 @@ class _KthDetailPageState extends State<KthDetailPage> {
             child: Text(label, style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
           ),
           Expanded(
-            child: Text(str, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+            child: Text(
+              str,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: isPlaceholder ? FontWeight.w500 : FontWeight.w600,
+                color: isPlaceholder ? Colors.grey.shade600 : null,
+                fontStyle: isPlaceholder ? FontStyle.italic : FontStyle.normal,
+              ),
+            ),
           ),
         ],
       ),
@@ -875,9 +965,21 @@ class _KthDetailPageState extends State<KthDetailPage> {
               _infoRow('Status KTH', _kth['status_kth']),
               _infoRow('Jenis / Kelas', _kth['kategori_kelompok']),
               _infoRow('Status Legalitas', _kth['status_legalitas']),
-              _infoRow('Ketua KTH', _kth['ketua']),
-              _infoRow('Sekretaris', _kth['sekretaris']),
-              _infoRow('Bendahara', _kth['bendahara']),
+              _infoRow(
+                'Ketua KTH',
+                _resolvePengurusDisplay('Ketua', _kth['ketua']),
+                mutedPlaceholder: true,
+              ),
+              _infoRow(
+                'Sekretaris',
+                _resolvePengurusDisplay('Sekretaris', _kth['sekretaris']),
+                mutedPlaceholder: true,
+              ),
+              _infoRow(
+                'Bendahara',
+                _resolvePengurusDisplay('Bendahara', _kth['bendahara']),
+                mutedPlaceholder: true,
+              ),
               _infoRow('Desa / Kecamatan', [
                 _kth['desa_kelurahan'],
                 _kth['kecamatan'],
