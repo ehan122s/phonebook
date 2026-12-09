@@ -703,7 +703,10 @@ class ReportController extends Controller
             return $templateId && $templateId > 0 ? $templateId : null;
         }
 
-        if ($status === 'draft' || !is_array($template->fields_config)) {
+        $isMonitoring = strtolower(trim((string) $reportType)) === 'monitoring'
+            || str_contains(strtolower((string) $template->name), 'monitoring');
+
+        if ($status === 'draft' || $isMonitoring || !is_array($template->fields_config)) {
             return $template->id;
         }
         $dynamicData = is_array($dynamicData) ? $dynamicData : [];

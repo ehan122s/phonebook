@@ -3103,8 +3103,9 @@ Future<void> showReportForm(
                                                     : null,
                                                 reportTemplateId:
                                                     resolvedTemplateId,
-                                                dynamicData:
-                                                    buildDynamicDataMap(),
+                                                dynamicData: isMonitoringReport
+                                                    ? null
+                                                    : buildDynamicDataMap(),
                                                 onReportSaved: onReportSaved,
                                                 closeOnSuccess: true,
                                                 photoBytes: pickedPhotoBytes,
@@ -3315,8 +3316,9 @@ Future<void> showReportForm(
                                                   : null,
                                               reportTemplateId:
                                                   resolvedTemplateId,
-                                              dynamicData:
-                                                  buildDynamicDataMap(),
+                                              dynamicData: isMonitoringReport
+                                                  ? null
+                                                  : buildDynamicDataMap(),
                                               onReportSaved: onReportSaved,
                                               closeOnSuccess: true,
                                               photoBytes: pickedPhotoBytes,
