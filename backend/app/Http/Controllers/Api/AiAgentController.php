@@ -60,8 +60,9 @@ class AiAgentController extends Controller
             'history.max' => 'Riwayat percakapan melebihi batas maksimal.',
         ]);
 
-        $usageBefore = $this->dailyUsage->getUsageSummary($user);
-        if ($usageBefore['remaining_today'] <= 0) {
+        $reservedUsage = $this->dailyUsage->reserveUsage($user);
+        if ($reservedUsage === null) {
+            $usageBefore = $this->dailyUsage->getUsageSummary($user);
             return response()->json([
                 'success' => false,
                 'message' => "Batas penggunaan AI harian Anda ({$usageBefore['daily_limit']} pesan/hari) telah habis. Kuota akan direset pukul 00:00 WIB.",
@@ -78,8 +79,6 @@ class AiAgentController extends Controller
                 $validated['history'] ?? []
             );
 
-            $usageAfter = $this->dailyUsage->incrementUsage($user);
-
             return response()->json([
                 'success' => true,
                 'message' => 'Respons AI berhasil dihasilkan.',
@@ -87,10 +86,11 @@ class AiAgentController extends Controller
                     'reply' => $result['reply'],
                     'used_tools' => $result['used_tools'],
                     'model' => $result['model'],
-                    'usage' => $usageAfter,
+                    'usage' => $reservedUsage,
                 ],
             ]);
         } catch (RuntimeException $e) {
+            $this->dailyUsage->releaseUsage($user);
             $msg = $e->getMessage();
             $statusCode = str_contains(strtolower($msg), 'batas permintaan') ? 429 : 503;
 
@@ -99,6 +99,7 @@ class AiAgentController extends Controller
                 'message' => $msg,
             ], $statusCode);
         } catch (\Throwable $e) {
+            $this->dailyUsage->releaseUsage($user);
             Log::error('AiAgentController unexpected error', [
                 'user_id' => $user->id,
                 'type' => get_class($e),

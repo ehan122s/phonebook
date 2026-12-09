@@ -189,6 +189,17 @@ class SyncService {
               );
               if (photoRes.statusCode != 200 && photoRes.statusCode != 201) {
                 allAttachmentsOk = false;
+              } else {
+                // Tandai foto sudah terunggah agar retry berikutnya (jika dokumen gagal) tidak menduplikasi foto.
+                try {
+                  final rawDb = await db.database;
+                  await rawDb.update(
+                    'offline_reports',
+                    {'photo_path': null, 'photo_base64': null},
+                    where: 'id = ?',
+                    whereArgs: [localId],
+                  );
+                } catch (_) {}
               }
             } catch (_) {
               allAttachmentsOk = false;

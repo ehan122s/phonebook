@@ -3218,7 +3218,11 @@ class _MateriPageState extends State<MateriPage> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      titleCtrl.dispose();
+      descCtrl.dispose();
+      fileNameCtrl.dispose();
+    });
   }
 
   void _confirmDeleteMaterial(Map<String, dynamic> material) {

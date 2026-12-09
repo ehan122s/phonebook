@@ -29,7 +29,8 @@ class ConnectivityService {
       (r) =>
           r == ConnectivityResult.wifi ||
           r == ConnectivityResult.mobile ||
-          r == ConnectivityResult.ethernet,
+          r == ConnectivityResult.ethernet ||
+          r == ConnectivityResult.vpn,
     );
   }
 }

@@ -255,7 +255,7 @@ class KthService {
           'sync_status': 'pending',
           'updated_at': DateTime.now().toIso8601String(),
         },
-        where: 'local_id = ? AND account_key = ?',
+        where: 'id = ? AND account_key = ?',
         whereArgs: [localId, auth.accountKey],
       );
       resolvedLocalId = localId;

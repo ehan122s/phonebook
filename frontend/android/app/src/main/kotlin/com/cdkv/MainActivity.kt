@@ -375,15 +375,11 @@ class MainActivity : FlutterActivity() {
                         }
 
                         val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                            try {
-                                FileProvider.getUriForFile(
-                                    applicationContext,
-                                    "${applicationContext.packageName}.fileProvider.com.crazecoder.openfile",
-                                    file
-                                )
-                            } catch (_: Exception) {
-                                Uri.fromFile(file)
-                            }
+                            FileProvider.getUriForFile(
+                                applicationContext,
+                                "${applicationContext.packageName}.fileProvider.com.crazecoder.openfile",
+                                file
+                            )
                         } else {
                             Uri.fromFile(file)
                         }
@@ -410,21 +406,36 @@ class MainActivity : FlutterActivity() {
      * Menggunakan MediaStore.Downloads API resmi untuk Android 10 (Q) hingga Android 15+,
      * sehingga berkas 100% muncul di File Manager HP tanpa memicu batasan Scoped Storage.
      */
+    private fun sanitizeSegment(raw: String, fallback: String): String {
+        val cleaned = raw
+            .replace("..", "")
+            .replace("/", "_")
+            .replace("\\", "_")
+            .replace(Regex("[\\x00-\\x1F]"), "")
+            .trim()
+        return if (cleaned.isEmpty()) fallback else cleaned
+    }
+
     private fun saveToPublicDownloads(
         bytes: ByteArray,
         fileName: String,
         mimeType: String,
         subfolder: String?
     ): Map<String, Any?> {
-        val relFolder = if (!subfolder.isNullOrBlank()) {
-            Environment.DIRECTORY_DOWNLOADS + "/" + subfolder.trim('/')
+        val safeFileName = sanitizeSegment(fileName, "file_${System.currentTimeMillis()}")
+        val safeSubfolder = subfolder?.split('/', '\\')
+            ?.map { sanitizeSegment(it, "") }
+            ?.filter { it.isNotEmpty() && it != "." && it != ".." }
+            ?.joinToString("/")
+        val relFolder = if (!safeSubfolder.isNullOrBlank()) {
+            Environment.DIRECTORY_DOWNLOADS + "/" + safeSubfolder
         } else {
             Environment.DIRECTORY_DOWNLOADS
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val contentValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, safeFileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relFolder)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -443,7 +454,7 @@ class MainActivity : FlutterActivity() {
             contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, contentValues, null, null)
 
-            val fullPath = "/storage/emulated/0/$relFolder/$fileName"
+            val fullPath = "/storage/emulated/0/$relFolder/$safeFileName"
 
             try {
                 MediaScannerConnection.scanFile(
@@ -458,31 +469,39 @@ class MainActivity : FlutterActivity() {
                 "success" to true,
                 "filePath" to fullPath,
                 "uri" to uri.toString(),
-                "fileName" to fileName,
-                "displayPath" to "$relFolder/$fileName"
+                "fileName" to safeFileName,
+                "displayPath" to "$relFolder/$safeFileName"
             )
         } else {
             val baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val targetDir = if (!subfolder.isNullOrBlank()) {
-                File(baseDir, subfolder.trim('/'))
+            val targetDir = if (!safeSubfolder.isNullOrBlank()) {
+                File(baseDir, safeSubfolder)
             } else {
                 baseDir
+            }
+
+            if (!targetDir.canonicalPath.startsWith(baseDir.canonicalPath)) {
+                throw SecurityException("Subfolder tujuan tidak valid")
             }
 
             if (!targetDir.exists()) {
                 targetDir.mkdirs()
             }
 
-            var destFile = File(targetDir, fileName)
+            var destFile = File(targetDir, safeFileName)
             if (destFile.exists()) {
-                val dotIndex = fileName.lastIndexOf('.')
-                val base = if (dotIndex != -1) fileName.substring(0, dotIndex) else fileName
-                val ext = if (dotIndex != -1) fileName.substring(dotIndex) else ""
+                val dotIndex = safeFileName.lastIndexOf('.')
+                val base = if (dotIndex != -1) safeFileName.substring(0, dotIndex) else safeFileName
+                val ext = if (dotIndex != -1) safeFileName.substring(dotIndex) else ""
                 var counter = 1
                 while (destFile.exists()) {
                     destFile = File(targetDir, "$base ($counter)$ext")
                     counter++
                 }
+            }
+
+            if (!destFile.canonicalPath.startsWith(targetDir.canonicalPath)) {
+                throw SecurityException("Nama berkas tujuan tidak valid")
             }
 
             FileOutputStream(destFile).use { fos ->

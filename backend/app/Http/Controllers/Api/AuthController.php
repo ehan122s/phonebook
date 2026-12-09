@@ -444,9 +444,10 @@ class AuthController extends Controller
                 'id_token' => $idToken,
             ]);
         } catch (\Throwable $e) {
+            Log::warning('Google tokeninfo request failed', ['type' => get_class($e)]);
             return response()->json([
                 'success' => false,
-                'message' => 'Gagal menghubungi server verifikasi Google: ' . $e->getMessage(),
+                'message' => 'Gagal menghubungi server verifikasi Google. Silakan coba lagi.',
             ], 503);
         }
 
@@ -454,7 +455,6 @@ class AuthController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Token Google ID tidak valid atau telah kedaluwarsa.',
-                'error_detail' => $googleResponse->json('error_description') ?? $googleResponse->json('error'),
             ], 401);
         }
 
@@ -477,11 +477,17 @@ class AuthController extends Controller
             $allowedClientIds[] = $primaryClientId;
         }
 
-        if (!empty($allowedClientIds) && !in_array($audience, $allowedClientIds, true)) {
+        if (empty($allowedClientIds)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Konfigurasi Google Client ID belum diatur di server.',
+            ], 503);
+        }
+
+        if (!in_array($audience, $allowedClientIds, true)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Audience token tidak dikenali oleh sistem Phonebook CDK V.',
-                'aud' => $audience,
             ], 401);
         }
 
@@ -517,7 +523,7 @@ class AuthController extends Controller
         }
 
         // 7. Evaluasi hak akses dan status pengguna di database Phonebook
-        $user = User::where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
 
         if ($user) {
             // Cek status akun
@@ -625,7 +631,7 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'whatsapp_number' => 'nullable|string|max:25',
             'wilayah' => 'nullable|string|max:150',
-            'avatar' => 'nullable|string|max:2000',
+            'avatar' => 'nullable|url:https|max:2000',
         ]);
 
         $user->name = trim($validated['name']);

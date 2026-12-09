@@ -28,13 +28,9 @@
     "APP_NAME": "Phonebook",
     "APP_ENV": "production",
     "APP_DEBUG": "false",
-    "APP_KEY": "base64:oMMGWszAqiLu7gkVC78u1KcOrQ0GMMoBvBZPKl8SogA=",
     "DB_CONNECTION": "pgsql",
-    "DB_HOST": "aws-0-ap-northeast-1.pooler.supabase.com",
     "DB_PORT": "6543",
     "DB_DATABASE": "postgres",
-    "DB_USERNAME": "postgres.qxzdmbluvpsrgjfkvzez",
-    "DB_PASSWORD": "iaC1IG4no3yGSXcc",
     "DB_SSLMODE": "require",
     "APP_CONFIG_CACHE": "/tmp/config.php",
     "APP_EVENTS_CACHE": "/tmp/events.php",
@@ -44,9 +40,6 @@
     "VIEW_COMPILED_PATH": "/tmp",
     "CACHE_STORE": "array",
     "SESSION_DRIVER": "cookie",
-    "LOG_CHANNEL": "stderr",
-    "DISCORD_CHANNEL_ID": "1572092849330065472",
-    "DISCORD_GUILD_ID": "1572092848747192350",
-    "DISCORD_PUBLIC_KEY": "d4424969314dc8ae0685801c163cf6e99650d4206312c9a859b7f7ae0546fe7f"
+    "LOG_CHANNEL": "stderr"
   }
 }

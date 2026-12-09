@@ -298,11 +298,12 @@ class KthLegalitasController extends Controller
             ], 404);
         }
 
-        $filename = $doc->original_name ?: ('legalitas_' . $doc->id . '.' . ($doc->file_type === 'pdf' ? 'pdf' : 'jpg'));
+        $filename = preg_replace('/[^\w.\- ]+/', '_', $doc->original_name ?: ('legalitas_' . $doc->id . '.' . ($doc->file_type === 'pdf' ? 'pdf' : 'jpg')));
 
         return response($downloaded['content'], 200, [
             'Content-Type' => $downloaded['content_type'],
-            'Content-Disposition' => 'inline; filename="' . addslashes($filename) . '"',
+            'Content-Disposition' => 'inline; filename="' . addslashes((string) $filename) . '"',
+            'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, max-age=60',
         ]);
     }

@@ -97,6 +97,23 @@ class GoogleAuthService {
 
     if (googleProfile == null || !context.mounted) return;
 
+    final desktopSession = googleProfile['supabase_session'];
+    if (desktopSession is supa.Session &&
+        desktopSession.accessToken.isNotEmpty &&
+        context.mounted) {
+      final completed = await _completeSupabaseSession(context, desktopSession);
+      if (completed) return;
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Gagal menyinkronkan profil akun Google dengan server.'),
+            backgroundColor: Color(0xFFC62828),
+          ),
+        );
+      }
+      return;
+    }
+
     // Utamakan Full Supabase Auth jika id_token tersedia & Supabase sudah diinisialisasi
     final idToken = (googleProfile['id_token'] ?? '').toString().trim();
     if (idToken.isNotEmpty && _isSupabaseReady) {

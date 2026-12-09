@@ -328,9 +328,9 @@ class AiAgentToolService
             'update_material' => $this->updateMaterial($arguments, $user),
             'delete_material' => $this->deleteMaterial($arguments, $user),
             'get_categories' => $this->getCategories(),
-            'create_category' => $this->createCategory($arguments),
-            'update_category' => $this->updateCategory($arguments),
-            'delete_category' => $this->deleteCategory($arguments),
+            'create_category' => $this->createCategory($arguments, $user),
+            'update_category' => $this->updateCategory($arguments, $user),
+            'delete_category' => $this->deleteCategory($arguments, $user),
             'get_notifications' => $this->getNotifications($arguments, $user),
             'mark_notification_read' => $this->markNotificationRead($arguments, $user),
             'delete_notification' => $this->deleteNotification($arguments, $user),
@@ -950,6 +950,22 @@ class AiAgentToolService
         }
 
         $title = $report->title;
+        try {
+            $photoService = app(ReportPhotoService::class);
+            foreach ($report->photos()->get() as $photo) {
+                $photoService->deletePhoto($photo);
+            }
+        } catch (\Throwable $e) {}
+
+        if (Schema::hasTable('report_files')) {
+            try {
+                $fileService = app(ReportFileService::class);
+                foreach ($report->files()->get() as $file) {
+                    $fileService->deleteFile($file);
+                }
+            } catch (\Throwable $e) {}
+        }
+
         $report->delete();
 
         return [
@@ -1235,15 +1251,15 @@ class AiAgentToolService
             return ['ok' => false, 'error' => 'Judul materi dan deskripsi/isi materi wajib diisi.'];
         }
 
-        if ($driveUrl !== '' && (!filter_var($driveUrl, FILTER_VALIDATE_URL) || !str_starts_with(strtolower($driveUrl), 'https://'))) {
-            return ['ok' => false, 'error' => 'Tautan materi (drive_url) harus berupa URL HTTPS yang valid.'];
+        if ($driveUrl !== '' && !$this->isAllowedDriveUrl($driveUrl)) {
+            return ['ok' => false, 'error' => 'Tautan materi (drive_url) harus berupa URL HTTPS Google Drive atau Google Docs yang valid.'];
         }
 
         if ($guard = $this->requireConfirmation($arguments, [
             'title' => $title,
             'category_name' => $categoryName,
             'file_type' => $fileType,
-            'drive_url' => $driveUrl !== '' ? $driveUrl : '(Ringkasan Dokumen)',
+            'drive_url' => $driveUrl !== '' ? $driveUrl : '(Ringkasan Teks)',
             'description' => Str::limit($description, 300),
         ], 'pembuatan materi edukasi')) {
             return $guard;
@@ -1255,9 +1271,9 @@ class AiAgentToolService
             'category_name' => Str::limit($categoryName !== '' ? $categoryName : 'Penyuluhan', 100, ''),
             'title' => Str::limit($title, 250, ''),
             'description' => $description,
-            'file_path' => $driveUrl !== '' ? $driveUrl : "materials/{$safeSlug}.pdf",
-            'file_name' => "{$safeSlug}.pdf",
-            'file_type' => Str::limit($fileType !== '' ? $fileType : 'PDF', 20, ''),
+            'file_path' => $driveUrl,
+            'file_name' => $driveUrl !== '' ? "{$safeSlug}.pdf" : "{$safeSlug}.txt",
+            'file_type' => Str::limit($fileType !== '' ? $fileType : ($driveUrl !== '' ? 'PDF' : 'TEXT'), 20, ''),
             'uploader_name' => $user->name,
             'uploader_role' => $user->role ?? 'user',
         ]);
@@ -1305,8 +1321,8 @@ class AiAgentToolService
         }
         if (isset($arguments['drive_url'])) {
             $url = trim((string) $arguments['drive_url']);
-            if ($url !== '' && (!filter_var($url, FILTER_VALIDATE_URL) || !str_starts_with(strtolower($url), 'https://'))) {
-                return ['ok' => false, 'error' => 'Tautan materi harus berupa URL HTTPS yang valid.'];
+            if ($url !== '' && !$this->isAllowedDriveUrl($url)) {
+                return ['ok' => false, 'error' => 'Tautan materi harus berupa URL HTTPS Google Drive atau Google Docs yang valid.'];
             }
             if ($url !== '') {
                 $updates['file_path'] = $url;
@@ -1366,6 +1382,25 @@ class AiAgentToolService
         }
 
         $title = $material->title;
+        $filePath = trim((string) ($material->file_path ?? ''));
+        if ($filePath !== '' && !preg_match('/^https?:\/\//i', $filePath)) {
+            $normalized = ltrim(str_replace('\\', '/', $filePath), '/');
+            if ($normalized !== '' && !str_contains($normalized, '..')) {
+                try {
+                    $supabase = app(SupabaseStorageService::class);
+                    if ($supabase->isConfigured()) {
+                        $supabase->delete(
+                            $normalized,
+                            (string) config('services.supabase.storage_bucket', 'reports')
+                        );
+                    }
+                } catch (\Throwable $e) {}
+                try {
+                    \Illuminate\Support\Facades\Storage::disk('local')->delete($normalized);
+                } catch (\Throwable $e) {}
+            }
+        }
+
         $material->delete();
         try {
             Cache::forget('materials_index_v2');
@@ -1406,6 +1441,9 @@ class AiAgentToolService
         }
 
         $category = Category::create(['name' => Str::limit($name, 100, '')]);
+        try {
+            Cache::forget('categories_all_v2');
+        } catch (\Throwable $e) {}
 
         return [
             'ok' => true,
@@ -1435,6 +1473,9 @@ class AiAgentToolService
         }
 
         $category->update(['name' => Str::limit($name, 100, '')]);
+        try {
+            Cache::forget('categories_all_v2');
+        } catch (\Throwable $e) {}
 
         return [
             'ok' => true,
@@ -1463,6 +1504,9 @@ class AiAgentToolService
 
         $name = $category->name;
         $category->delete();
+        try {
+            Cache::forget('categories_all_v2');
+        } catch (\Throwable $e) {}
 
         return [
             'ok' => true,
@@ -1728,5 +1772,24 @@ class AiAgentToolService
         }
 
         return ['ok' => true, 'topic' => 'umum', 'guides' => $guides];
+    }
+
+    private function isAllowedDriveUrl(string $url): bool
+    {
+        $trimmed = trim($url);
+        if (!filter_var($trimmed, FILTER_VALIDATE_URL)) {
+            return false;
+        }
+        $parts = parse_url($trimmed);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if ($scheme !== 'https' || $host === '') {
+            return false;
+        }
+
+        return $host === 'drive.google.com' ||
+            str_ends_with($host, '.drive.google.com') ||
+            $host === 'docs.google.com' ||
+            str_ends_with($host, '.docs.google.com');
     }
 }

@@ -52,7 +52,7 @@ void main() async {
         if (session != null && session.accessToken.isNotEmpty) {
           final prefs = await SharedPreferences.getInstance();
           final method = prefs.getString('login_method') ?? '';
-          if (method == 'supabase_google' || method == 'google') {
+          if (method == 'supabase_google') {
             await prefs.setString('token', session.accessToken);
           }
         }
