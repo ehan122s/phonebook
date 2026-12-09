@@ -703,9 +703,10 @@ class ReportController extends Controller
             return $templateId && $templateId > 0 ? $templateId : null;
         }
 
-        if ($status === 'draft' || !is_array($template->fields_config) || empty($dynamicData)) {
+        if ($status === 'draft' || !is_array($template->fields_config)) {
             return $template->id;
         }
+        $dynamicData = is_array($dynamicData) ? $dynamicData : [];
 
         $errors = [];
         foreach ($template->fields_config as $field) {

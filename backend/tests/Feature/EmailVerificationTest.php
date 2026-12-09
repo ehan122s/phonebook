@@ -138,6 +138,9 @@ class EmailVerificationTest extends TestCase
 
     public function test_register_sends_email_via_brevo_api_when_mail_not_faked(): void
     {
+        config()->set('services.brevo.key', 'test-brevo-api-key');
+        config()->set('services.brevo.sender_email', 'noreply@example.com');
+
         \Illuminate\Support\Facades\Http::fake([
             'https://api.brevo.com/v3/smtp/email' => \Illuminate\Support\Facades\Http::response([
                 'messageId' => '<msg_123456@smtp-relay.mailin.fr>',

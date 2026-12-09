@@ -1,20 +1,31 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart' as supa;
 import 'package:url_launcher/url_launcher.dart';
 
-import '../constants/api_constants.dart';
-
-/// Melakukan alur otentikasi resmi Google OAuth 2.0 Loopback di Desktop.
-/// Membuka browser default sistem ke halaman pemilihan akun Google resmi,
-/// lalu menerima token otentikasi dan mengambil data profil pengguna dari Google API.
+/// Melakukan alur otentikasi resmi Google OAuth 2.0 Loopback di Desktop
+/// melalui Supabase Auth PKCE, sehingga tidak membutuhkan client_secret di klien
+/// dan terhindar dari error `redirect_uri_mismatch` di Google Cloud Console.
 Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
   BuildContext context,
 ) async {
   HttpServer? server;
   try {
-    // 1. Jalankan server lokal loopback untuk menerima callback redirect dari Google
+    supa.SupabaseClient client;
+    try {
+      client = supa.Supabase.instance.client;
+    } catch (_) {
+      throw Exception('Layanan autentikasi belum siap. Silakan coba lagi.');
+    }
+
+    if (client.auth.currentSession != null) {
+      try {
+        await client.auth.signOut();
+      } catch (_) {}
+    }
+
+    // 1. Jalankan server lokal loopback untuk menerima callback redirect dari Supabase Auth
     try {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 8085);
     } catch (_) {
@@ -24,45 +35,38 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
     final port = server.port;
     final redirectUri = 'http://localhost:$port';
 
-    // 2. Susun URL Google OAuth 2.0 resmi (Authorization Code flow)
-    final authUrl = Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
-      'client_id': ApiConstants.googleClientIdWeb,
-      'redirect_uri': redirectUri,
-      'response_type': 'code',
-      'scope': 'email profile openid',
-      'access_type': 'offline',
-      'prompt': 'select_account',
-    });
+    // 2. Minta URL Google OAuth PKCE resmi dari Supabase Auth
+    final oauthResponse = await client.auth.getOAuthSignInUrl(
+      provider: supa.OAuthProvider.google,
+      redirectTo: redirectUri,
+      queryParams: const {'prompt': 'select_account'},
+    );
+    final authUri = Uri.parse(oauthResponse.url);
 
-    // 3. Buka browser default (xdg-open di Linux, start di Windows, open di macOS)
+    // 3. Buka browser default sistem (gunakan url_launcher agar karakter '&' aman di Windows cmd)
     bool opened = false;
-    if (Platform.isLinux) {
+    try {
+      opened = await launchUrl(authUri, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('launchUrl error: $e');
+    }
+
+    if (!opened && Platform.isLinux) {
       try {
-        final res = await Process.run('xdg-open', [authUrl.toString()]);
+        final res = await Process.run('xdg-open', [oauthResponse.url]);
         if (res.exitCode == 0) opened = true;
       } catch (_) {}
-    } else if (Platform.isWindows) {
+    } else if (!opened && Platform.isMacOS) {
       try {
-        await Process.run('cmd', ['/c', 'start', authUrl.toString()]);
-        opened = true;
-      } catch (_) {}
-    } else if (Platform.isMacOS) {
-      try {
-        await Process.run('open', [authUrl.toString()]);
-        opened = true;
+        final res = await Process.run('open', [oauthResponse.url]);
+        if (res.exitCode == 0) opened = true;
       } catch (_) {}
     }
 
     if (!opened) {
-      try {
-        opened = await launchUrl(authUrl);
-      } catch (e) {
-        debugPrint('launchUrl error: $e');
-      }
-    }
-
-    if (!opened) {
-      throw Exception('Tidak dapat membuka browser sistem untuk otentikasi Google.');
+      throw Exception(
+        'Tidak dapat membuka browser sistem untuk otentikasi Google.',
+      );
     }
 
     if (context.mounted) {
@@ -75,11 +79,8 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
       );
     }
 
-    // 4. Tunggu respons dari Google/Supabase OAuth callback
-    String? code;
-    String? accessToken;
-    String? providerToken;
-    String? idToken;
+    // 4. Tunggu callback dari Supabase Auth ke localhost:<port>
+    Uri? callbackUri;
     String? error;
 
     await Future(() async {
@@ -91,14 +92,13 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
         }
 
         final params = request.uri.queryParameters;
-        code = params['code'];
-        accessToken = params['access_token'];
-        providerToken = params['provider_token'];
-        idToken = params['id_token'];
+        final code = params['code'];
         error = params['error_description'] ?? params['error'];
 
-        final isSuccess =
-            code != null || (accessToken != null && accessToken!.isNotEmpty);
+        final isSuccess = code != null && code.isNotEmpty && error == null;
+        if (isSuccess) {
+          callbackUri = Uri.parse('$redirectUri${request.uri}');
+        }
 
         request.response.headers.contentType = ContentType.html;
         if (isSuccess) {
@@ -124,12 +124,13 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
 </html>
 ''');
         } else {
+          final safeError = const HtmlEscape().convert(error ?? 'Dibatalkan');
           request.response.write('''
 <!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"><title>Login Gagal</title></head>
 <body style="font-family: sans-serif; padding: 30px;">
-  <h3 style="color: #b91c1c;">Gagal Login: ${error ?? 'Dibatalkan'}</h3>
+  <h3 style="color: #b91c1c;">Gagal Login: $safeError</h3>
   <p>Silakan kembali ke aplikasi.</p>
 </body>
 </html>
@@ -143,82 +144,27 @@ Future<Map<String, dynamic>?> performDesktopGoogleOAuth(
       onTimeout: () => throw Exception('Waktu login habis atau dibatalkan.'),
     );
 
-    if (code == null && (accessToken == null || accessToken!.isEmpty)) {
-      throw Exception(error ?? 'Token otorisasi Google tidak ditemukan');
+    if (callbackUri == null) {
+      throw Exception(error ?? 'Otorisasi Google dibatalkan atau kode tidak ditemukan.');
     }
 
-    // 5. Tukar kode otorisasi dengan Access Token jika menggunakan Authorization Code flow
-    if (accessToken == null || accessToken!.isEmpty) {
-      final tokenRequestBody = <String, String>{
-        'code': code!,
-        'client_id': ApiConstants.googleClientIdWeb,
-        'redirect_uri': redirectUri,
-        'grant_type': 'authorization_code',
-      };
-      if (ApiConstants.googleClientSecret.isNotEmpty) {
-        tokenRequestBody['client_secret'] = ApiConstants.googleClientSecret;
-      }
+    // 5. Tukar kode PKCE menjadi Session resmi via Supabase Auth
+    final sessionResponse = await client.auth.getSessionFromUrl(callbackUri!);
+    final session = sessionResponse.session;
 
-      final tokenResponse = await http.post(
-        Uri.parse('https://oauth2.googleapis.com/token'),
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: tokenRequestBody,
-      );
-
-      final tokenData = jsonDecode(tokenResponse.body);
-      accessToken = tokenData['access_token']?.toString();
-      idToken = (tokenData['id_token'] ?? '').toString();
-
-      if (accessToken == null || accessToken!.isEmpty) {
-        final errDesc =
-            (tokenData['error_description'] ??
-                    tokenData['error'] ??
-                    'Gagal otentikasi Google Token')
-                .toString();
-        if (errDesc.contains('client_secret is missing')) {
-          throw Exception(
-            'GOOGLE_CLIENT_SECRET belum disetel pada build Desktop. '
-            'Jalankan dengan --dart-define=GOOGLE_CLIENT_SECRET=<secret> '
-            'atau gunakan OAuth Client tipe Desktop app.',
-          );
-        }
-        throw Exception(errDesc);
-      }
-    }
-
-    // 6. Ambil profil pengguna dari Google UserInfo API
-    final googleAccessToken = (providerToken != null && providerToken!.isNotEmpty)
-        ? providerToken!
-        : accessToken!;
-
-    final userinfoResponse = await http.get(
-      Uri.parse('https://www.googleapis.com/oauth2/v2/userinfo'),
-      headers: {'Authorization': 'Bearer $googleAccessToken'},
-    );
-
-    final userInfo = jsonDecode(userinfoResponse.body);
-    final email = (userInfo['email'] ?? '').toString().trim().toLowerCase();
-    final name = (userInfo['name'] ?? email.split('@').first).toString().trim();
-    final id = (userInfo['id'] ?? '').toString();
-    final picture = (userInfo['picture'] ?? '').toString();
-
-    if (email.isEmpty) {
-      throw Exception('Gagal mengambil email akun Google.');
+    if (session.accessToken.isEmpty) {
+      throw Exception('Gagal memperoleh sesi login dari server.');
     }
 
     return {
-      'email': email,
-      'name': name,
-      'google_id': id,
-      'avatar': picture,
-      'id_token': (idToken ?? '').toString(),
+      'supabase_session': session,
     };
   } catch (e) {
     debugPrint('Desktop Google OAuth error: $e');
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Login Google Desktop: $e'),
+          content: Text('Login Google Desktop gagal: $e'),
           backgroundColor: Colors.red.shade700,
         ),
       );

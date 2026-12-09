@@ -76,6 +76,89 @@ class AiDailyUsageService
     }
 
     /**
+     * Memesan 1 kuota AI harian secara atomik sebelum memanggil LLM untuk mencegah race condition.
+     * Mengembalikan ringkasan kuota terbaru jika berhasil, atau null jika kuota harian sudah habis.
+     *
+     * @return array{
+     *   daily_limit: int,
+     *   used_today: int,
+     *   remaining_today: int,
+     *   usage_date: string,
+     *   resets_at: string,
+     *   timezone: string
+     * }|null
+     */
+    public function reserveUsage(User $user): ?array
+    {
+        if (!Schema::hasTable('ai_daily_usages')) {
+            $summary = $this->getUsageSummary($user);
+            return $summary['remaining_today'] > 0 ? $summary : null;
+        }
+
+        $limit = $this->getDailyLimit();
+        $today = $this->todayDate();
+        $now = Carbon::now();
+
+        $reserved = DB::transaction(function () use ($user, $limit, $today, $now): bool {
+            $updated = DB::table('ai_daily_usages')
+                ->where('user_id', $user->id)
+                ->where('usage_date', $today)
+                ->where('used_count', '<', $limit)
+                ->increment('used_count', 1, ['updated_at' => $now]);
+
+            if ($updated > 0) {
+                return true;
+            }
+
+            $exists = DB::table('ai_daily_usages')
+                ->where('user_id', $user->id)
+                ->where('usage_date', $today)
+                ->exists();
+
+            if ($exists) {
+                return false;
+            }
+
+            $inserted = DB::table('ai_daily_usages')->insertOrIgnore([
+                'user_id' => $user->id,
+                'usage_date' => $today,
+                'used_count' => 1,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            if ($inserted > 0) {
+                return true;
+            }
+
+            return DB::table('ai_daily_usages')
+                ->where('user_id', $user->id)
+                ->where('usage_date', $today)
+                ->where('used_count', '<', $limit)
+                ->increment('used_count', 1, ['updated_at' => $now]) > 0;
+        });
+
+        return $reserved ? $this->getUsageSummary($user) : null;
+    }
+
+    /**
+     * Mengembalikan 1 kuota harian bila pemanggilan LLM gagal sebelum menghasilkan respons.
+     */
+    public function releaseUsage(User $user): void
+    {
+        if (!Schema::hasTable('ai_daily_usages')) {
+            return;
+        }
+
+        $today = $this->todayDate();
+        DB::table('ai_daily_usages')
+            ->where('user_id', $user->id)
+            ->where('usage_date', $today)
+            ->where('used_count', '>', 0)
+            ->decrement('used_count', 1, ['updated_at' => Carbon::now()]);
+    }
+
+    /**
      * Menambah hitungan penggunaan AI harian sebanyak 1 dan mengembalikan ringkasan terbaru.
      *
      * @return array{

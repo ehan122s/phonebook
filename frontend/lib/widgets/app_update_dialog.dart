@@ -35,7 +35,17 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     setState(() => _isLaunching = true);
 
     try {
-      final uri = Uri.parse(apkUrl);
+      final uri = Uri.tryParse(apkUrl);
+      if (uri == null || uri.scheme.toLowerCase() != 'https' || uri.host.trim().isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Tautan unduhan pembaruan harus menggunakan HTTPS yang valid.'),
+            ),
+          );
+        }
+        return;
+      }
       final canLaunch = await canLaunchUrl(uri);
 
       if (canLaunch) {

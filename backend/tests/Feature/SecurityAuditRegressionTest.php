@@ -337,4 +337,70 @@ class SecurityAuditRegressionTest extends TestCase
         Sanctum::actingAs($this->admin);
         $this->getJson("/api/report-templates/{$inactive->id}")->assertStatus(200);
     }
+
+    public function test_non_admin_cannot_relay_whatsapp_to_arbitrary_phone_number(): void
+    {
+        $this->userA->update(['whatsapp_number' => '081234567890']);
+        Sanctum::actingAs($this->userA);
+
+        $this->postJson('/api/whatsapp/send-reminder', [
+            'target_phone' => '089999999999',
+            'message' => 'Pesan spam eksternal',
+        ])->assertStatus(403);
+
+        $schedule = Schedule::create([
+            'user_id' => $this->userA->id,
+            'title' => 'Agenda Uji',
+            'date' => Carbon::now('Asia/Jakarta')->addDay()->format('Y-m-d'),
+            'wa_phone' => '081234567890',
+        ]);
+
+        $this->postJson("/api/schedules/{$schedule->id}/send-whatsapp", [
+            'target_phone' => '089999999999',
+        ])->assertStatus(403);
+    }
+
+    public function test_google_auth_rejects_when_allowed_client_ids_empty(): void
+    {
+        Config::set('services.google.client_id', '');
+        Config::set('services.google.allowed_client_ids', []);
+
+        Http::fake([
+            'https://oauth2.googleapis.com/tokeninfo*' => Http::response([
+                'iss' => 'https://accounts.google.com',
+                'aud' => 'arbitrary-third-party-client-id',
+                'exp' => time() + 3600,
+                'email' => 'attacker@gmail.com',
+                'email_verified' => 'true',
+                'sub' => 'sub-123',
+            ], 200),
+        ]);
+
+        $this->postJson('/api/auth/google', ['id_token' => 'fake-token'])
+            ->assertStatus(503);
+    }
+
+    public function test_non_draft_report_enforces_required_dynamic_fields_even_when_empty(): void
+    {
+        $tpl = ReportTemplate::create([
+            'name' => 'Template Wajib Isi',
+            'category' => 'Kegiatan',
+            'is_active' => true,
+            'fields_config' => [
+                ['id' => 'lokasi_desa', 'label' => 'Desa', 'type' => 'text', 'required' => true, 'is_active' => true],
+            ],
+        ]);
+
+        Sanctum::actingAs($this->userA);
+
+        $this->postJson('/api/reports', [
+            'title' => 'Laporan Tanpa Dynamic Data',
+            'description' => 'Isi laporan',
+            'activity_date' => '2026-12-08',
+            'location' => 'Desa Uji',
+            'report_template_id' => $tpl->id,
+            'status' => 'terkirim',
+        ])->assertStatus(422)
+          ->assertJsonValidationErrors(['dynamic_data.lokasi_desa']);
+    }
 }

@@ -277,20 +277,15 @@ class OfflineDatabase {
   /// strictly scoped to [accountKey] when provided.
   Future<List<Map<String, dynamic>>> getPendingReports({String? accountKey}) async {
     try {
-      final db = await database;
       final normalizedKey = (accountKey ?? '').trim().toLowerCase();
-      if (normalizedKey.isNotEmpty) {
-        return await db.query(
-          'offline_reports',
-          where: "(sync_status = ? OR sync_status = ? OR sync_status = ?) AND account_key = ?",
-          whereArgs: ['pending', 'failed', 'attachment_pending', normalizedKey],
-          orderBy: 'created_at DESC',
-        );
+      if (normalizedKey.isEmpty) {
+        return [];
       }
+      final db = await database;
       return await db.query(
         'offline_reports',
-        where: "sync_status = ? OR sync_status = ? OR sync_status = ?",
-        whereArgs: ['pending', 'failed', 'attachment_pending'],
+        where: "(sync_status = ? OR sync_status = ? OR sync_status = ?) AND account_key = ?",
+        whereArgs: ['pending', 'failed', 'attachment_pending', normalizedKey],
         orderBy: 'created_at DESC',
       );
     } catch (_) {
@@ -301,18 +296,15 @@ class OfflineDatabase {
   /// Returns every report stored locally for [accountKey] regardless of sync status.
   Future<List<Map<String, dynamic>>> getAllLocalReports({String? accountKey}) async {
     try {
-      final db = await database;
       final normalizedKey = (accountKey ?? '').trim().toLowerCase();
-      if (normalizedKey.isNotEmpty) {
-        return await db.query(
-          'offline_reports',
-          where: 'account_key = ?',
-          whereArgs: [normalizedKey],
-          orderBy: 'created_at DESC',
-        );
+      if (normalizedKey.isEmpty) {
+        return [];
       }
+      final db = await database;
       return await db.query(
         'offline_reports',
+        where: 'account_key = ?',
+        whereArgs: [normalizedKey],
         orderBy: 'created_at DESC',
       );
     } catch (_) {
@@ -360,19 +352,17 @@ class OfflineDatabase {
   /// (`pending` or `failed`), scoped to [accountKey] when provided.
   Future<int> getPendingCount({String? accountKey}) async {
     try {
-      final db = await database;
       final normalizedKey = (accountKey ?? '').trim().toLowerCase();
-      final result = normalizedKey.isNotEmpty
-          ? await db.rawQuery(
-              "SELECT COUNT(*) as cnt FROM offline_reports "
-              "WHERE (sync_status = 'pending' OR sync_status = 'failed' OR sync_status = 'attachment_pending') "
-              "AND account_key = ?",
-              [normalizedKey],
-            )
-          : await db.rawQuery(
-              "SELECT COUNT(*) as cnt FROM offline_reports "
-              "WHERE sync_status = 'pending' OR sync_status = 'failed' OR sync_status = 'attachment_pending'",
-            );
+      if (normalizedKey.isEmpty) {
+        return 0;
+      }
+      final db = await database;
+      final result = await db.rawQuery(
+        "SELECT COUNT(*) as cnt FROM offline_reports "
+        "WHERE (sync_status = 'pending' OR sync_status = 'failed' OR sync_status = 'attachment_pending') "
+        "AND account_key = ?",
+        [normalizedKey],
+      );
       return Sqflite.firstIntValue(result) ?? 0;
     } catch (_) {
       return 0;

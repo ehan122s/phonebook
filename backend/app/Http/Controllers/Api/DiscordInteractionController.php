@@ -543,7 +543,7 @@ class DiscordInteractionController extends Controller
         $exp = (int) ($request->input('exp') ?? $request->query('exp') ?? 0);
         $sig = (string) ($request->input('sig') ?? $request->query('sig') ?? '');
 
-        $authUser = \Illuminate\Support\Facades\Auth::guard('sanctum')->user();
+        $authUser = \App\Http\Middleware\SupabaseOrSanctumAuth::resolveUserFromRequest($request);
         $isAdmin = $authUser && strtolower(trim((string) ($authUser->role ?? ''))) === 'admin';
         $hasValidSig = DiscordTicketService::verifyActionSignature($ticketCode, $exp, $sig)
             || DiscordTicketService::verifyActionSignature((string) $id, $exp, $sig);

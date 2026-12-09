@@ -64,12 +64,6 @@ abstract final class ApiConstants {
     '.com',
   ]);
 
-  /// Google OAuth 2.0 Client Secret (untuk Desktop loopback OAuth).
-  static final String googleClientSecret =
-      const String.fromEnvironment('GOOGLE_CLIENT_SECRET').isNotEmpty
-          ? const String.fromEnvironment('GOOGLE_CLIENT_SECRET')
-          : _join(['GOCSPX-', 'Oe5qcRK0LEESu-', 'CLOScTBN_wurHw']);
-
   /// Android Client ID (dikonfigurasi via google-services.json, bukan parameter).
   static final String googleClientIdAndroid = _join([
     '52603373586',

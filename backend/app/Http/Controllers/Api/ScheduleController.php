@@ -491,11 +491,28 @@ class ScheduleController extends Controller
             ]);
         }
 
-        $targetPhone = $request->input('target_phone')
+        $user = $request->user();
+        $isAdmin = strtolower((string) ($user->role ?? '')) === 'admin';
+        $ownPhone = $user->whatsapp_number ?: $user->phone ?: $user->no_hp;
+        $requestedPhone = trim((string) ($request->input('target_phone') ?? ''));
+
+        if (!$isAdmin && $requestedPhone !== '') {
+            $normReq = \App\Services\WhatsappService::normalizePhone($requestedPhone);
+            $normSchedule = $schedule->wa_phone ? \App\Services\WhatsappService::normalizePhone((string) $schedule->wa_phone) : '';
+            $normOwn = $ownPhone ? \App\Services\WhatsappService::normalizePhone((string) $ownPhone) : '';
+
+            if ($normReq !== $normSchedule && $normReq !== $normOwn) {
+                return response()->json([
+                    'success' => false,
+                    'server_delivered' => false,
+                    'message' => 'Pengingat WhatsApp hanya dapat dikirim ke nomor WhatsApp milik Anda atau jadwal terkait.',
+                ], 403);
+            }
+        }
+
+        $targetPhone = ($requestedPhone !== '' ? $requestedPhone : null)
             ?: $schedule->wa_phone
-            ?: $request->user()->whatsapp_number
-            ?: $request->user()->phone
-            ?: $request->user()->no_hp;
+            ?: $ownPhone;
 
         if (empty($targetPhone) || !\App\Services\WhatsappService::isValidPhone((string) $targetPhone)) {
             $schedule->update([
@@ -571,8 +588,24 @@ class ScheduleController extends Controller
             'location' => 'nullable|string',
         ]);
 
-        $targetPhone = $validated['target_phone']
-            ?? ($request->user() ? ($request->user()->whatsapp_number ?: $request->user()->phone ?: $request->user()->no_hp) : null);
+        $user = $request->user();
+        $isAdmin = $user && strtolower((string) ($user->role ?? '')) === 'admin';
+        $ownPhone = $user ? ($user->whatsapp_number ?: $user->phone ?: $user->no_hp) : null;
+        $requestedPhone = trim((string) ($validated['target_phone'] ?? ''));
+
+        if (!$isAdmin && $requestedPhone !== '') {
+            $normReq = \App\Services\WhatsappService::normalizePhone($requestedPhone);
+            $normOwn = $ownPhone ? \App\Services\WhatsappService::normalizePhone((string) $ownPhone) : '';
+            if ($normOwn === '' || $normReq !== $normOwn) {
+                return response()->json([
+                    'success' => false,
+                    'server_delivered' => false,
+                    'message' => 'Pengingat WhatsApp hanya dapat dikirim ke nomor WhatsApp akun Anda sendiri.',
+                ], 403);
+            }
+        }
+
+        $targetPhone = ($isAdmin && $requestedPhone !== '') ? $requestedPhone : ($ownPhone ?: $requestedPhone);
 
         if (empty($targetPhone) || !\App\Services\WhatsappService::isValidPhone((string) $targetPhone)) {
             return response()->json([
