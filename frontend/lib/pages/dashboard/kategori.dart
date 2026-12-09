@@ -14,6 +14,7 @@ import '../../services/jadwal_service.dart';
 import '../../services/laporan_service.dart';
 import '../../services/offline_database.dart';
 
+import '../../services/token_storage_service.dart';
 const Color kPrimary = Color(0xFF245C3A);
 const Color kSecondary = Color(0xFF4F8A5B);
 const Color kLightGreen = Color(0xFFE8F2E8);
@@ -168,7 +169,7 @@ class _KategoriPageState extends State<KategoriPage> {
 
     try {
       final apiReports = await LaporanService.fetchReports(
-        prefs.getString('token') ?? '',
+        await TokenStorageService.getToken(),
       );
       for (final r in apiReports) {
         final map = Map<String, dynamic>.from(r as Map);

@@ -7,6 +7,7 @@ import '../constants/jadwal_constants.dart';
 import 'connectivity_service.dart';
 import 'notification_service.dart';
 
+import '../services/token_storage_service.dart';
 class JadwalService {
   static const String legacyStorageKey = 'phonebook_jadwal_items_v1';
   static const String legacyUserPrefsKey = 'phonebook_jadwal_user_prefs_v3';
@@ -438,7 +439,6 @@ class JadwalService {
 
   /// Load all schedules from local storage and sync with backend API strictly for current user
   static Future<List<Map<String, dynamic>>> loadSchedules() async {
-    final prefs = await SharedPreferences.getInstance();
     final currentUid = await getCurrentUserId();
     final userPrefsMap = await _loadUserPrefsMap();
 
@@ -446,10 +446,9 @@ class JadwalService {
     List<Map<String, dynamic>> items = await getLocalCachedSchedules();
 
     // 2. Fetch data jadwal terkini dari backend API
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
+    final isValidServerToken = token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_');
 
@@ -589,11 +588,9 @@ class JadwalService {
 
     await _saveUserPreferenceForItem(item);
 
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
+    final isValidServerToken = token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_');
 
@@ -713,11 +710,9 @@ class JadwalService {
 
     await _saveUserPreferenceForItem(item);
 
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
+    final isValidServerToken = token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_');
 
@@ -798,8 +793,7 @@ class JadwalService {
 
       // Sinkronkan status selesai ke server jika online dan punya ID server
       final serverId = int.tryParse(items[index]['id'].toString());
-      final prefs = await SharedPreferences.getInstance();
-      final token = (prefs.getString('token') ?? '').trim();
+      final token = await TokenStorageService.getToken();
       final online = await ConnectivityService.instance.isOnline();
       if (online &&
           serverId != null &&
@@ -841,12 +835,10 @@ class JadwalService {
     items.removeWhere((e) => e['id'].toString() == id.toString());
     await saveLocalSchedules(items);
 
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
 
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
+    final isValidServerToken = token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_');
 

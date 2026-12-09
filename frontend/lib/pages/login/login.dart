@@ -15,6 +15,7 @@ import '../../constants/api_constants.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/laporan_service.dart';
 import '../../services/notification_service.dart';
+import '../../services/token_storage_service.dart';
 import '../admin/admin_page.dart';
 import '../dashboard/dashboard.dart';
 import '../home/home.dart';
@@ -158,7 +159,9 @@ class _LoginPageState extends State<LoginPage> {
 
         final isAdmin = _isAdminAccount(email: userEmail, role: userRole);
 
-        await prefs.setString('token', data['data']['token']);
+        await clearAuthSessionKeys(prefs);
+        await NotificationService.instance.resetForAccountSwitch();
+        await TokenStorageService.setToken(data['data']['token'].toString());
         if (userId.isNotEmpty) {
           await prefs.setString('user_id', userId);
         }
@@ -722,6 +725,7 @@ Future<void> clearAuthSessionKeys(SharedPreferences prefs) async {
   for (final key in staleKeys) {
     await prefs.remove(key);
   }
+  await TokenStorageService.clearToken();
 }
 
 Future<void> saveAuthenticatedUserSession(
@@ -756,7 +760,7 @@ Future<void> saveAuthenticatedUserSession(
       (userMap['whatsapp_number'] ?? fallbackWhatsapp ?? '').toString().trim();
   final userAvatar = (userMap['avatar'] ?? '').toString().trim();
 
-  await prefs.setString('token', token);
+  await TokenStorageService.setToken(token);
   if (userId.isNotEmpty) {
     await prefs.setString('user_id', userId);
   }

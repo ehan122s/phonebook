@@ -4,11 +4,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../services/token_storage_service.dart';
 class NativeMaterialPreviewBody extends StatefulWidget {
   final Map<String, dynamic> material;
   final String ext;
@@ -133,8 +133,7 @@ class _NativeMaterialPreviewBodyState extends State<NativeMaterialPreviewBody> {
     });
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = (prefs.getString('token') ?? '').trim();
+      final token = await TokenStorageService.getToken();
       final headers = <String, String>{'Accept': 'application/pdf, */*'};
       if (token.isNotEmpty &&
           !token.startsWith('offline_') &&

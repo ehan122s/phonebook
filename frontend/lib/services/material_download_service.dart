@@ -4,12 +4,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/api_constants.dart';
 import 'connectivity_service.dart';
 import 'device_file_storage_service.dart';
 
+import '../services/token_storage_service.dart';
 class DownloadResult {
   final bool success;
   final String? filePath;
@@ -184,12 +184,11 @@ class MaterialDownloadService {
       }
 
       // Siapkan headers autentikasi Sanctum Bearer Token
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = await TokenStorageService.getToken();
       final headers = <String, String>{
         'Accept': '*/*',
       };
-      if (token != null && token.isNotEmpty && !token.startsWith('offline_')) {
+      if (token.isNotEmpty && !token.startsWith('offline_')) {
         headers['Authorization'] = 'Bearer $token';
       }
 

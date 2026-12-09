@@ -21,6 +21,7 @@ import '../../widgets/laporan/user_monitoring_comparison_card.dart';
 import '../login/login.dart';
 import '../profil/profil.dart';
 
+import '../../services/token_storage_service.dart';
 /// Main page for managing field reports (User) and report templates + monitoring (Admin).
 class LaporanPage extends StatefulWidget {
   final bool? isAdminMode;
@@ -163,8 +164,8 @@ class _LaporanPageState extends State<LaporanPage> {
     if (_isSyncing) return;
 
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
-    if (token == null || token.isEmpty) return;
+    final token = await TokenStorageService.getToken();
+    if (token.isEmpty) return;
 
     final accountKey = _resolveAccountKey(prefs);
     final pendingCount = await OfflineDatabase.instance.getPendingCount(
@@ -244,7 +245,7 @@ class _LaporanPageState extends State<LaporanPage> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = await TokenStorageService.getToken();
       final email = prefs.getString('email');
       final defaultUserName =
           prefs.getString('profil_nama') ??
@@ -253,7 +254,7 @@ class _LaporanPageState extends State<LaporanPage> {
               ? email.split('@').first
               : 'Pengguna');
 
-      if (token == null || token.isEmpty) {
+      if (token.isEmpty) {
         if (!mounted) return;
         setState(() => _isLoadingReports = false);
         return;
@@ -845,7 +846,7 @@ class _LaporanPageState extends State<LaporanPage> {
     String newStatus,
   ) async {
     final prefs = await SharedPreferences.getInstance();
-    final token = (prefs.getString('token') ?? '').trim();
+    final token = await TokenStorageService.getToken();
     final serverId = int.tryParse((laporan['id'] ?? '').toString());
     if (serverId != null &&
         token.isNotEmpty &&
@@ -987,11 +988,9 @@ class _LaporanPageState extends State<LaporanPage> {
     }
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = await TokenStorageService.getToken();
 
-      if (token != null &&
-          token.isNotEmpty &&
+      if (token.isNotEmpty &&
           !token.startsWith('offline_') &&
           !token.startsWith('google_session_') &&
           int.tryParse(laporan['id'].toString()) != null) {

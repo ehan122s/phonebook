@@ -56,10 +56,10 @@ abstract final class ApiConstants {
   /// Helper untuk merangkai token tanpa memicu filter push protection Git
   static String _join(List<String> parts) => parts.join();
 
-  /// Web / Desktop Client ID (digunakan juga sebagai serverClientId di Android).
+  /// Web Client ID resmi (digunakan juga sebagai serverClientId di Android & Web).
   static final String googleClientIdWeb = _join([
     '52603373586',
-    '-iv996p86tugj1e4nnldh994p3cec4j7n',
+    '-p0qmjt8fjp45bo4ju6da1nlud09e2d76',
     '.apps.googleusercontent',
     '.com',
   ]);

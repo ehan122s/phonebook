@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/api_constants.dart';
 
+import '../services/token_storage_service.dart';
 /// Model satu pesan percakapan pada fitur AI Agent Phonebook.
 class AiChatMessage {
   final String id;
@@ -185,8 +186,7 @@ class AiAgentService {
     required String message,
     required List<AiChatMessage> history,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = (prefs.getString('token') ?? '').trim();
+    final token = await TokenStorageService.getToken();
 
     if (token.isEmpty ||
         token.startsWith('offline_') ||
@@ -300,8 +300,7 @@ class AiAgentService {
   /// Mengambil informasi sisa & batas penggunaan AI harian dari server (`GET /api/ai/usage`).
   Future<AiUsageInfo?> fetchUsage() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = (prefs.getString('token') ?? '').trim();
+      final token = await TokenStorageService.getToken();
       if (token.isEmpty ||
           token.startsWith('offline_') ||
           token.startsWith('google_session_')) {

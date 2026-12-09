@@ -11,6 +11,7 @@ import '../../../services/notification_service.dart';
 import '../../dashboard/dashboard.dart';
 import '../../login/login.dart';
 
+import '../../../services/token_storage_service.dart';
 class AdminApiResult<T> {
   final bool success;
   final String message;
@@ -27,8 +28,7 @@ class AdminApiResult<T> {
 
 class AdminService {
   static Future<String> _getToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString('token') ?? '';
+    return await TokenStorageService.getToken();
   }
 
   static Map<String, String> _authHeaders(String token, {bool json = false}) {
@@ -360,7 +360,7 @@ class AdminService {
   /// Logout sesi Administrator.
   static Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token') ?? '';
+    final token = await TokenStorageService.getToken();
 
     if (token.isNotEmpty &&
         !token.startsWith('offline_') &&

@@ -18,6 +18,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/token_storage_service.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -53,7 +54,7 @@ void main() async {
           final prefs = await SharedPreferences.getInstance();
           final method = prefs.getString('login_method') ?? '';
           if (method == 'supabase_google') {
-            await prefs.setString('token', session.accessToken);
+            await TokenStorageService.setToken(session.accessToken);
           }
         }
       });
@@ -353,7 +354,7 @@ class _SplashScreenState extends State<SplashScreen>
     _navTimer?.cancel();
 
     final prefs = await SharedPreferences.getInstance();
-    final token = (prefs.getString('token') ?? '').trim();
+    final token = await TokenStorageService.getToken();
     final role = (prefs.getString('role') ?? '').trim().toLowerCase();
 
     final bool isValidToken = token.isNotEmpty &&

@@ -8,6 +8,7 @@ import '../pages/login/login.dart';
 import '../services/google_auth_service.dart';
 import '../services/laporan_service.dart';
 import '../services/notification_service.dart';
+import '../services/token_storage_service.dart';
 
 class LogoutButton extends StatelessWidget {
   final VoidCallback? onLoggedOut;
@@ -112,11 +113,10 @@ class LogoutButton extends StatelessWidget {
     }
 
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
 
     // Panggil endpoint logout backend secara asynchronous dengan timeout singkat
-    if (token != null &&
-        token.isNotEmpty &&
+    if (token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_') &&
         !token.startsWith('google_reg_')) {

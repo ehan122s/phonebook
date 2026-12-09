@@ -12,6 +12,7 @@ import 'package:sqflite/sqflite.dart';
 import '../constants/api_constants.dart';
 import 'offline_database.dart';
 
+import '../services/token_storage_service.dart';
 class KthService {
   const KthService._();
 
@@ -19,7 +20,7 @@ class KthService {
 
   static Future<({String token, String accountKey})> _authContext() async {
     final prefs = await SharedPreferences.getInstance();
-    final token = (prefs.getString('token') ?? '').trim();
+    final token = await TokenStorageService.getToken();
     final email = (prefs.getString('email') ?? '').trim().toLowerCase();
     final uid = (prefs.get('user_id') ?? '').toString().trim();
     final accountKey = email.isNotEmpty

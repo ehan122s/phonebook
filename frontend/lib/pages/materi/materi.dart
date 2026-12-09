@@ -17,6 +17,7 @@ import '../../services/notification_service.dart';
 import '../profil/profil.dart';
 import 'material_preview_page.dart';
 
+import '../../services/token_storage_service.dart';
 class MateriPage extends StatefulWidget {
   final String? initialMaterialId;
   final String? initialMaterialTitle;
@@ -101,7 +102,7 @@ class _MateriPageState extends State<MateriPage> {
   }
 
   Future<void> _syncCurrentUserIdIfMissing(SharedPreferences prefs) async {
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     if (!_isValidAuthToken(token)) return;
     if ((prefs.getString('user_id') ?? '').trim().isNotEmpty) return;
 
@@ -111,7 +112,7 @@ class _MateriPageState extends State<MateriPage> {
             Uri.parse('${ApiConstants.baseUrl}/api/user'),
             headers: {
               'Accept': 'application/json',
-              'Authorization': 'Bearer ${token!.trim()}',
+              'Authorization': 'Bearer ${token.trim()}',
             },
           )
           .timeout(const Duration(seconds: 12));
@@ -317,13 +318,13 @@ class _MateriPageState extends State<MateriPage> {
     _isFetching = true;
 
     try {
-      final token = prefs.getString('token');
+      final token = await TokenStorageService.getToken();
       final headers = <String, String>{
         'Accept': 'application/json',
         'Cache-Control': 'no-cache',
       };
       if (_isValidAuthToken(token)) {
-        headers['Authorization'] = 'Bearer ${token!.trim()}';
+        headers['Authorization'] = 'Bearer ${token.trim()}';
       }
 
       http.Response? response;
@@ -1496,14 +1497,14 @@ class _MateriPageState extends State<MateriPage> {
     PlatformFile? pickedFile,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
 
     if (!_isValidAuthToken(token)) {
       return 'Sesi login Anda tidak valid untuk mengunggah materi. Silakan login kembali.';
     }
 
     final uri = Uri.parse(ApiConstants.materialsUrl);
-    final authToken = token!.trim();
+    final authToken = token.trim();
 
     try {
       late final http.Response response;
@@ -3028,7 +3029,7 @@ class _MateriPageState extends State<MateriPage> {
                             if (!formKey.currentState!.validate()) return;
                             final messenger = ScaffoldMessenger.of(this.context);
                             final prefs = await SharedPreferences.getInstance();
-                            final token = prefs.getString('token');
+                            final token = await TokenStorageService.getToken();
                             final idStr = (material['id'] ?? '').toString();
 
                             if (!_isValidAuthToken(token)) {
@@ -3046,7 +3047,7 @@ class _MateriPageState extends State<MateriPage> {
                             }
 
                             setModalState(() => isSaving = true);
-                            final authToken = token!.trim();
+                            final authToken = token.trim();
                             final uri = Uri.parse(
                               '${ApiConstants.baseUrl}/api/materials/$idStr',
                             );
@@ -3254,7 +3255,7 @@ class _MateriPageState extends State<MateriPage> {
               final messenger = ScaffoldMessenger.of(context);
               final prefs = await SharedPreferences.getInstance();
               final idStr = (material['id'] ?? '').toString();
-              final token = prefs.getString('token');
+              final token = await TokenStorageService.getToken();
 
               if (!_isValidAuthToken(token)) {
                 messenger
@@ -3276,7 +3277,7 @@ class _MateriPageState extends State<MateriPage> {
                       Uri.parse('${ApiConstants.baseUrl}/api/materials/$idStr'),
                       headers: {
                         'Accept': 'application/json',
-                        'Authorization': 'Bearer ${token!.trim()}',
+                        'Authorization': 'Bearer ${token.trim()}',
                       },
                     )
                     .timeout(const Duration(seconds: 30));

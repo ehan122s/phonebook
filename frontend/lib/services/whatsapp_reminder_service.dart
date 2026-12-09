@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/api_constants.dart';
 import '../constants/jadwal_constants.dart';
 
+import '../services/token_storage_service.dart';
 class WhatsappReminderService {
   WhatsappReminderService._internal();
   static final WhatsappReminderService instance =
@@ -176,8 +177,7 @@ class WhatsappReminderService {
       };
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final token = (prefs.getString('token') ?? '').trim();
+    final token = await TokenStorageService.getToken();
     if (token.isEmpty ||
         token.startsWith('offline_') ||
         token.startsWith('google_session_')) {

@@ -20,6 +20,7 @@ import '../../services/notification_service.dart';
 import 'monitoring_report_widgets.dart';
 import 'report_templates.dart';
 
+import '../../services/token_storage_service.dart';
 // ---------------------------------------------------------------------------
 // 0. Notifikasi Overlay di Bagian Depan (Tampil di Atas Modal Bottom Sheet)
 // ---------------------------------------------------------------------------
@@ -6186,9 +6187,9 @@ Future<void> _handleSubmit({
   void Function(String message, bool isError)? onStatusFeedback,
 }) async {
   final prefs = await SharedPreferences.getInstance();
-  final token = prefs.getString('token');
+  final token = await TokenStorageService.getToken();
 
-  if (token == null || token.isEmpty) {
+  if (token.isEmpty) {
     const msg = 'Sesi berakhir. Silakan login kembali.';
     onStatusFeedback?.call(msg, true);
     if (!parentContext.mounted) return;
@@ -6636,8 +6637,7 @@ class _ReportFilesSectionState extends State<_ReportFilesSection> {
     if (reportId == null || widget.laporan['isOffline'] == true) return;
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token') ?? '';
+      final token = await TokenStorageService.getToken();
       if (token.isEmpty ||
           token.startsWith('offline_') ||
           token.startsWith('google_session_')) {
@@ -6694,8 +6694,7 @@ class _ReportFilesSectionState extends State<_ReportFilesSection> {
         return;
       }
 
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token') ?? '';
+      final token = await TokenStorageService.getToken();
       if (token.isEmpty) return;
 
       setState(() {
@@ -6752,8 +6751,7 @@ class _ReportFilesSectionState extends State<_ReportFilesSection> {
     });
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token') ?? '';
+      final token = await TokenStorageService.getToken();
       final saved = await LaporanService.downloadReportFile(
         token: token,
         fileId: fileId,
@@ -6783,8 +6781,7 @@ class _ReportFilesSectionState extends State<_ReportFilesSection> {
     if (fileId == null) return;
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token') ?? '';
+      final token = await TokenStorageService.getToken();
       await LaporanService.deleteReportFile(token, fileId);
       if (!mounted) return;
       setState(() {

@@ -13,6 +13,8 @@ import '../pages/admin/admin_page.dart';
 import '../pages/home/home.dart';
 import 'desktop_oauth.dart';
 import 'laporan_service.dart';
+import 'notification_service.dart';
+import 'token_storage_service.dart';
 
 class GoogleAuthService {
   static String get baseUrl => ApiConstants.baseUrl;
@@ -688,9 +690,12 @@ class GoogleAuthService {
         ? '$jabatan • $wilayah'
         : (jabatan.isNotEmpty ? jabatan : wilayah);
 
-    await prefs.setString('token', token);
+    await NotificationService.instance.resetForAccountSwitch();
+    await TokenStorageService.setToken(token);
     if (userId.isNotEmpty) {
       await prefs.setString('user_id', userId);
+    } else {
+      await prefs.remove('user_id');
     }
     LaporanService.clearCache();
     await prefs.setString('name', name);

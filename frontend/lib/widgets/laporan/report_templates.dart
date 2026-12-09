@@ -29,6 +29,7 @@ import '../../services/device_file_storage_service.dart';
 import '../../services/monitoring_calculator.dart';
 import '../../services/offline_database.dart';
 
+import '../../services/token_storage_service.dart';
 /// Manager untuk mengelola penyimpanan, ekstraksi file contoh, & format Template Laporan.
 class ReportTemplateManager {
   static const String storageKey = 'phonebook_report_templates_v1';
@@ -589,8 +590,7 @@ class ReportTemplateManager {
           ? Uri.parse(ApiConstants.reportTemplateDetailUrl(idStr))
           : Uri.parse(ApiConstants.reportTemplatesUrl);
 
-      final prefs = await SharedPreferences.getInstance();
-      final token = (prefs.getString('token') ?? '').trim();
+      final token = await TokenStorageService.getToken();
 
       final payload = jsonEncode({
         'name': clean['title'],
@@ -635,8 +635,7 @@ class ReportTemplateManager {
 
   /// Menghapus jenis laporan (jika belum dipakai) atau menonaktifkannya (jika sudah ada laporan).
   static Future<Map<String, dynamic>> deleteTemplateFromServer(String id) async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = (prefs.getString('token') ?? '').trim();
+    final token = await TokenStorageService.getToken();
     final isNumericId = int.tryParse(id) != null;
 
     if (isNumericId && token.isNotEmpty) {
@@ -668,8 +667,7 @@ class ReportTemplateManager {
 
   /// Memuat seluruh jenis laporan termasuk yang nonaktif khusus untuk halaman Admin.
   static Future<List<Map<String, dynamic>>> loadAdminTemplates() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = (prefs.getString('token') ?? '').trim();
+    final token = await TokenStorageService.getToken();
     if (token.isNotEmpty) {
       try {
         final res = await http

@@ -13,6 +13,7 @@ import 'connectivity_service.dart';
 import 'jadwal_service.dart';
 import 'whatsapp_reminder_service.dart';
 
+import '../services/token_storage_service.dart';
 /// Service terpusat untuk:
 /// 1. Mengelola daftar Notifikasi aplikasi (Laporan baru, Jadwal baru, Reminder jadwal, Materi, Sinkronisasi).
 /// 2. Menyimpan status Belum Dibaca / Sudah Dibaca secara persisten (SharedPreferences + API Backend)
@@ -171,10 +172,9 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     // Sinkronisasi dari server jika online & memiliki token valid
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
+    final isValidServerToken = token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_');
 
@@ -375,11 +375,9 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     // Kirim ke backend jika online
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
+    final isValidServerToken = token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_');
 
@@ -542,11 +540,9 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
 
     final serverTarget =
         _notifications[index]['serverId'] ?? _notifications[index]['referenceId'] ?? id;
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    if (token != null &&
-        token.isNotEmpty &&
+    if (token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_') &&
         isOnline) {
@@ -576,11 +572,9 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     await _saveLocalNotifications();
     notifyListeners();
 
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    if (token != null &&
-        token.isNotEmpty &&
+    if (token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_') &&
         isOnline) {
@@ -619,11 +613,9 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
 
     final serverTarget = removed?['serverId'] ?? removed?['referenceId'] ?? id;
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
+    final isValidServerToken = token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_');
 
@@ -664,10 +656,9 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
     await _saveLocalNotifications();
     notifyListeners();
 
-    final token = prefs.getString('token');
+    final token = await TokenStorageService.getToken();
     final isOnline = await ConnectivityService.instance.isOnline();
-    final isValidServerToken = token != null &&
-        token.isNotEmpty &&
+    final isValidServerToken = token.isNotEmpty &&
         !token.startsWith('offline_') &&
         !token.startsWith('google_session_');
 

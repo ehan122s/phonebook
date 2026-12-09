@@ -25,6 +25,7 @@ import '../../widgets/profil/profile_identity_card.dart';
 import '../../widgets/profil/profile_info_section.dart';
 import '../../widgets/profil/profile_sync_status.dart';
 
+import '../../services/token_storage_service.dart';
 class ProfilPage extends StatefulWidget {
   const ProfilPage({super.key});
 
@@ -151,7 +152,7 @@ class _ProfilPageState extends State<ProfilPage> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
 
-    final token = (prefs.getString('token') ?? '').trim();
+    final token = await TokenStorageService.getToken();
 
     final rawEmail = (prefs.getString('email') ?? '').trim();
     final rawProfilEmail = (prefs.getString('profil_email') ?? '').trim();
@@ -327,7 +328,7 @@ class _ProfilPageState extends State<ProfilPage> {
   Future<void> _loadActivityStats() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = (prefs.getString('token') ?? '').trim();
+      final token = await TokenStorageService.getToken();
       final online = await ConnectivityService.instance.isOnline();
       final accountKey = await _resolveAccountKey(prefs);
 

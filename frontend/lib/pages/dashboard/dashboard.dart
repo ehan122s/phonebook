@@ -21,6 +21,7 @@ import '../notifikasi/notifikasi_page.dart';
 import '../profil/profil.dart';
 import 'kategori.dart';
 
+import '../../services/token_storage_service.dart';
 class DashboardPage extends StatefulWidget {
   final Function(int)? onNavigate;
 
@@ -90,7 +91,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token') ?? '';
+      final token = await TokenStorageService.getToken();
       final savedName =
           (prefs.getString('profil_nama') ?? prefs.getString('name') ?? '')
               .trim();
