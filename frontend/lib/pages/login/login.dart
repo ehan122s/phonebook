@@ -48,6 +48,7 @@ class _LoginPageState extends State<LoginPage> {
   bool isGoogleLoading = false;
   bool obscurePassword = true;
   bool rememberMe = false;
+  late final Future<void> _authInitialization;
 
   Future<void> _handleGoogleSignIn() async {
     if (isLoading || isGoogleLoading) return;
@@ -76,7 +77,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
-    _loadRememberedCredentials();
+    _authInitialization = _loadRememberedCredentials();
   }
 
   Future<void> _loadRememberedCredentials() async {
@@ -123,6 +124,8 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
+      await _authInitialization;
+
       final response = await http
           .post(
             Uri.parse('$baseUrl/api/login'),
@@ -132,18 +135,30 @@ class _LoginPageState extends State<LoginPage> {
             },
             body: jsonEncode({'email': inputEmail, 'password': inputPassword}),
           )
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 15));
 
-      final data = jsonDecode(response.body);
+      Map<String, dynamic> data = {};
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          data = decoded;
+        }
+      } on FormatException {
+        // Proxy/server error pages are not always JSON.
+      }
 
       if (!mounted) return;
 
       if (response.statusCode == 200 &&
           data['success'] == true &&
-          data['data']?['token'] != null) {
+          data['data'] is Map<String, dynamic> &&
+          (data['data'] as Map<String, dynamic>)['token'] != null) {
         final prefs = await SharedPreferences.getInstance();
 
-        final userMap = data['data']['user'] ?? {};
+        final responseData = data['data'] as Map<String, dynamic>;
+        final userMap = responseData['user'] is Map<String, dynamic>
+            ? responseData['user'] as Map<String, dynamic>
+            : <String, dynamic>{};
         final userId = (userMap['id'] ?? '').toString().trim();
         final userEmail = (userMap['email'] ?? inputEmail).toString().trim();
         final rawName = (userMap['name'] ?? '').toString().trim();
@@ -238,9 +253,18 @@ class _LoginPageState extends State<LoginPage> {
           ),
         );
       } else {
+        final message = switch (response.statusCode) {
+          401 || 422 =>
+            (data['message'] ?? 'Email atau password salah.').toString(),
+          429 => 'Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.',
+          500 || 502 || 503 || 504 =>
+            'Server sedang mengalami gangguan. Silakan coba lagi beberapa saat lagi.',
+          _ => (data['message'] ?? 'Login gagal (HTTP ${response.statusCode}).')
+              .toString(),
+        };
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(data['message'] ?? 'Email atau password salah'),
+            content: Text(message),
           ),
         );
       }
@@ -250,6 +274,8 @@ class _LoginPageState extends State<LoginPage> {
           ? 'Server terlalu lama merespons. Silakan coba login kembali.'
           : e is SocketException
               ? 'Tidak ada koneksi internet. Periksa jaringan Anda.'
+              : e is http.ClientException
+                  ? 'Koneksi ke server terganggu. Periksa jaringan Anda lalu coba lagi.'
               : 'Gagal terhubung ke server. Silakan coba beberapa saat lagi.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(errorMsg)),

@@ -57,3 +57,22 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## Vercel deployment configuration
+
+Configure production settings in the Vercel project's Environment Variables; do not
+put credentials or environment values in `vercel.json`. At minimum, configure
+`APP_KEY`, `APP_ENV`, `APP_DEBUG`, `APP_URL`, `DB_CONNECTION`, `DB_HOST`,
+`DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, and `DB_SSLMODE`.
+Use the Supabase PostgreSQL connection-pooler endpoint and port from the Supabase
+project settings. For serverless operation, also configure
+`CACHE_STORE=array`, `SESSION_DRIVER=cookie`, `LOG_CHANNEL=stderr`,
+`APP_CONFIG_CACHE=/tmp/config.php`, `APP_EVENTS_CACHE=/tmp/events.php`,
+`APP_PACKAGES_CACHE=/tmp/packages.php`, `APP_ROUTES_CACHE=/tmp/routes.php`,
+`APP_SERVICES_CACHE=/tmp/services.php`, and `VIEW_COMPILED_PATH=/tmp`.
+
+Configure `SUPABASE_URL` and `SUPABASE_ANON_KEY` as well when Supabase Auth JWT
+verification uses the Supabase Auth API fallback. Rotate all credentials previously
+committed in deployment configuration before redeploying. Optional integrations
+also require their corresponding secrets, such as `FONNTE_TOKEN`,
+`DISCORD_REPORT_WEBHOOK_URL`/`DISCORD_BOT_TOKEN`, and `BREVO_API_KEY`.

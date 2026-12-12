@@ -447,7 +447,7 @@ class AuthController extends Controller
             Log::warning('Google tokeninfo request failed', ['type' => get_class($e)]);
             return response()->json([
                 'success' => false,
-                'message' => 'Gagal menghubungi server verifikasi Google. Silakan coba lagi.',
+                'message' => 'Layanan verifikasi Google sedang tidak tersedia. Silakan coba kembali.',
             ], 503);
         }
 

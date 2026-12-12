@@ -35,6 +35,26 @@ class GoogleAuthTest extends TestCase
                  ]);
     }
 
+    public function test_google_verification_outage_returns_safe_service_unavailable_response()
+    {
+        Http::fake([
+            'https://oauth2.googleapis.com/tokeninfo*' => function () {
+                throw new \Illuminate\Http\Client\ConnectionException('request failed');
+            },
+        ]);
+
+        $response = $this->postJson('/api/auth/google', [
+            'id_token' => 'mock_token',
+        ]);
+
+        $response->assertStatus(503)
+                 ->assertJson([
+                     'success' => false,
+                     'message' => 'Layanan verifikasi Google sedang tidak tersedia. Silakan coba kembali.',
+                 ])
+                 ->assertJsonMissingPath('error_detail');
+    }
+
     public function test_rejects_unverified_email()
     {
         Http::fake([

@@ -22,6 +22,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class SupabaseOrSanctumAuth
 {
+    private bool $supabaseAuthUnavailable = false;
+
     public static function resolveUserFromRequest(Request $request): ?User
     {
         $sanctumUser = Auth::guard('sanctum')->user();
@@ -77,6 +79,13 @@ class SupabaseOrSanctumAuth
 
         $claims = $this->verifySupabaseJwt($token);
         if ($claims === null) {
+            if ($this->supabaseAuthUnavailable) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Layanan autentikasi sedang tidak tersedia. Silakan coba kembali beberapa saat lagi.',
+                ], 503);
+            }
+
             return response()->json([
                 'success' => false,
                 'message' => 'Token Supabase tidak valid atau sudah kedaluwarsa. Silakan login ulang.',
@@ -127,6 +136,8 @@ class SupabaseOrSanctumAuth
         $supabaseUrl = rtrim((string) config('services.supabase.url', ''), '/');
         $anonKey = (string) (config('services.supabase.anon_key') ?: config('services.supabase.service_role_key', ''));
         if ($supabaseUrl === '' || $anonKey === '') {
+            $this->supabaseAuthUnavailable = true;
+
             return null;
         }
 
@@ -137,7 +148,8 @@ class SupabaseOrSanctumAuth
         }
 
         try {
-            $response = Http::timeout(8)
+            $response = Http::connectTimeout(3)
+                ->timeout(8)
                 ->withHeaders([
                     'apikey' => $anonKey,
                     'Authorization' => "Bearer {$token}",
@@ -145,6 +157,13 @@ class SupabaseOrSanctumAuth
                 ->get("{$supabaseUrl}/auth/v1/user");
 
             if (!$response->successful()) {
+                if ($response->serverError() || in_array($response->status(), [408, 429], true)) {
+                    $this->supabaseAuthUnavailable = true;
+                    Log::warning('Supabase Auth user verification returned a temporary failure', [
+                        'status' => $response->status(),
+                    ]);
+                }
+
                 return null;
             }
 
@@ -163,6 +182,7 @@ class SupabaseOrSanctumAuth
 
             return $claims;
         } catch (\Throwable $e) {
+            $this->supabaseAuthUnavailable = true;
             Log::warning('Supabase Auth user verification failed', [
                 'type' => get_class($e),
             ]);

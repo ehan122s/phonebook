@@ -88,6 +88,25 @@ class SupabaseAuthTest extends TestCase
             ]);
     }
 
+    public function test_supabase_auth_upstream_failure_returns_service_unavailable(): void
+    {
+        Config::set('services.supabase.jwt_secret', '');
+        Config::set('services.supabase.url', 'https://demo.supabase.co');
+        Config::set('services.supabase.anon_key', 'anon-test-key');
+
+        Http::fake([
+            'demo.supabase.co/auth/v1/user' => Http::response([], 503),
+        ]);
+
+        $this->withHeader('Authorization', 'Bearer header.payload.signature')
+            ->getJson('/api/user')
+            ->assertStatus(503)
+            ->assertJson([
+                'success' => false,
+                'message' => 'Layanan autentikasi sedang tidak tersedia. Silakan coba kembali beberapa saat lagi.',
+            ]);
+    }
+
     public function test_inactive_user_is_rejected_even_with_valid_supabase_jwt(): void
     {
         $secret = 'test-supabase-jwt-secret-32-chars!!';
