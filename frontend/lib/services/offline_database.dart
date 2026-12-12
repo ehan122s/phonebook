@@ -369,9 +369,18 @@ class OfflineDatabase {
     }
   }
 
-  /// Deletes all reports that have already been synced successfully.
-  Future<void> clearSyncedReports() async {
+  /// Deletes reports that have already been synced successfully (scoped by accountKey if provided).
+  Future<void> clearSyncedReports({String? accountKey}) async {
     final db = await database;
+    final cleanKey = (accountKey ?? '').trim().toLowerCase();
+    if (cleanKey.isNotEmpty) {
+      await db.delete(
+        'offline_reports',
+        where: "sync_status = ? AND account_key = ?",
+        whereArgs: ['synced', cleanKey],
+      );
+      return;
+    }
     await db.delete(
       'offline_reports',
       where: "sync_status = ?",

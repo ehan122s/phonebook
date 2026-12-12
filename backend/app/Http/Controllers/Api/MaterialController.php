@@ -596,9 +596,10 @@ class MaterialController extends Controller
             } catch (ValidationException $e) {
                 throw $e;
             } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Material file replace failed', ['type' => get_class($e)]);
                 return response()->json([
                     'success' => false,
-                    'message' => $e->getMessage() ?: 'Gagal mengunggah berkas pengganti materi.',
+                    'message' => 'Gagal mengunggah berkas pengganti materi.',
                 ], 502);
             }
         } elseif (isset($validated['file_type'])) {

@@ -80,9 +80,28 @@ return [
         'api_key' => env('GROQ_API_KEY'),
         'model' => env('GROQ_MODEL', 'openai/gpt-oss-120b'),
         'fallback_model' => env('GROQ_FALLBACK_MODEL', 'llama-3.1-8b-instant'),
+        'fallback_models' => env('GROQ_FALLBACK_MODELS', 'llama-3.3-70b-versatile,meta-llama/llama-4-scout-17b-16e-instruct,llama-3.1-8b-instant'),
         'base_url' => env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'),
-        'timeout' => (int) env('GROQ_TIMEOUT', 30),
-        'daily_limit' => max(1, (int) env('AI_DAILY_LIMIT', 30)),
+        'timeout' => (int) env('GROQ_TIMEOUT', 25),
+        'expected_users' => max(1, (int) env('AI_EXPECTED_USERS', 60)),
+        'daily_pool_limit' => max(1, (int) env('AI_DAILY_POOL_LIMIT', 3000)),
+        'daily_limit' => max(
+            1,
+            (int) env(
+                'AI_DAILY_LIMIT',
+                intdiv(
+                    max(1, (int) env('AI_DAILY_POOL_LIMIT', 3000)),
+                    max(1, (int) env('AI_EXPECTED_USERS', 60))
+                )
+            )
+        ),
+        // Provider cadangan gratis (Google Gemini OpenAI-compatible atau Cerebras/OpenRouter)
+        'gemini_api_key' => env('GEMINI_API_KEY'),
+        'gemini_model' => env('GEMINI_MODEL', 'gemini-3.8-flash'),
+        'gemini_base_url' => env('GEMINI_OPENAI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta/openai'),
+        'secondary_api_key' => env('AI_SECONDARY_API_KEY'),
+        'secondary_model' => env('AI_SECONDARY_MODEL'),
+        'secondary_base_url' => env('AI_SECONDARY_BASE_URL'),
     ],
 
 ];

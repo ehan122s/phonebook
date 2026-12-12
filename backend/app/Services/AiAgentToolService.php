@@ -30,7 +30,8 @@ use Illuminate\Support\Str;
 class AiAgentToolService
 {
     public function __construct(
-        private readonly MonitoringCalculationService $monitoringCalc
+        private readonly MonitoringCalculationService $monitoringCalc,
+        private readonly KthLeadershipSyncService $kthLeadershipSync
     ) {}
 
     /**
@@ -46,11 +47,11 @@ class AiAgentToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'manage_reports',
-                    'description' => 'Kelola laporan & laporan monitoring (list, detail, templates, create, update, delete).',
+                    'description' => 'Kelola laporan & laporan monitoring (list, detail, summary, templates, create, update, delete).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
-                            'action' => ['type' => 'string', 'enum' => ['list', 'detail', 'templates', 'create', 'update', 'delete']],
+                            'action' => ['type' => 'string', 'enum' => ['list', 'detail', 'summary', 'templates', 'create', 'update', 'delete']],
                             'report_id' => ['type' => 'integer'],
                             'status' => ['type' => 'string', 'enum' => ['semua', 'draft', 'terkirim', 'diperiksa', 'disetujui', 'ditolak']],
                             'limit' => ['type' => 'integer'],
@@ -204,15 +205,12 @@ class AiAgentToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'get_kths',
-                    'description' => 'Baca daftar KTH milik pengguna (atau seluruh KTH untuk admin), dengan filter opsional nama/lokasi dan status legalitas.',
+                    'description' => 'Baca daftar KTH milik pengguna (atau seluruh KTH untuk admin).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'search' => ['type' => 'string'],
-                            'status_legalitas' => [
-                                'type' => 'string',
-                                'enum' => ['lengkap', 'belum_lengkap'],
-                            ],
+                            'status_legalitas' => ['type' => 'string', 'enum' => ['lengkap', 'belum_lengkap']],
                             'limit' => ['type' => 'integer'],
                         ],
                     ],
@@ -222,7 +220,7 @@ class AiAgentToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'get_kth_detail',
-                    'description' => 'Baca detail satu KTH milik pengguna (atau KTH mana pun untuk admin), dokumen legalitas, ringkasan anggota, dan absensi terakhir.',
+                    'description' => 'Baca detail KTH, legalitas, anggota, dan absensi.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -235,12 +233,43 @@ class AiAgentToolService
             [
                 'type' => 'function',
                 'function' => [
-                    'name' => 'get_app_info',
-                    'description' => 'Ambil panduan fitur aplikasi Phonebook atau info rilis update terbaru.',
+                    'name' => 'manage_kths',
+                    'description' => 'Buat atau ubah data KTH & tambah pengurus/anggota KTH (create, update, add_member).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
-                            'topic' => ['type' => 'string', 'description' => 'update, laporan, jadwal, materi, notifikasi, profil, atau umum.'],
+                            'action' => ['type' => 'string', 'enum' => ['list', 'detail', 'create', 'update', 'add_member']],
+                            'kth_id' => ['type' => 'integer'],
+                            'search' => ['type' => 'string'],
+                            'status_legalitas' => ['type' => 'string', 'enum' => ['lengkap', 'belum_lengkap']],
+                            'limit' => ['type' => 'integer'],
+                            'nama_kth' => ['type' => 'string'],
+                            'ketua' => ['type' => 'string'],
+                            'sekretaris' => ['type' => 'string'],
+                            'bendahara' => ['type' => 'string'],
+                            'jumlah_anggota' => ['type' => 'integer'],
+                            'desa_kelurahan' => ['type' => 'string'],
+                            'kecamatan' => ['type' => 'string'],
+                            'kabupaten_kota' => ['type' => 'string'],
+                            'bidang_kegiatan' => ['type' => 'string'],
+                            'nama_lengkap' => ['type' => 'string'],
+                            'jabatan' => ['type' => 'string', 'enum' => ['Ketua', 'Sekretaris', 'Bendahara', 'Anggota']],
+                            'no_telepon' => ['type' => 'string'],
+                            'confirmed' => ['type' => 'boolean'],
+                        ],
+                        'required' => ['action'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'get_app_info',
+                    'description' => 'Ambil ringkasan data aplikasi (overview), panduan fitur Phonebook, atau info rilis update terbaru.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'topic' => ['type' => 'string', 'description' => 'overview, update, laporan, jadwal, materi, kth, notifikasi, profil, atau umum.'],
                         ],
                     ],
                 ],
@@ -263,6 +292,7 @@ class AiAgentToolService
             'manage_reports' => match ($action) {
                 'list' => $this->getUserReports($arguments, $user),
                 'detail' => $this->getReportDetail($arguments, $user),
+                'summary' => $this->getReportSummary($user),
                 'templates' => $this->getReportTemplates(),
                 'create' => $this->createReport($arguments, $user),
                 'update' => $this->updateReport($arguments, $user),
@@ -306,9 +336,19 @@ class AiAgentToolService
                 'create' => $this->createBugReport($arguments, $user),
                 default => ['ok' => false, 'error' => 'Aksi kendala tidak dikenali.'],
             },
-            'get_app_info' => (strtolower(trim((string) ($arguments['topic'] ?? ''))) === 'update')
-                ? $this->getAppUpdateInfo()
-                : $this->getAppFeaturesGuide($arguments),
+            'get_app_info' => match (strtolower(trim((string) ($arguments['topic'] ?? '')))) {
+                'update' => $this->getAppUpdateInfo(),
+                'overview', 'ringkasan', 'dashboard', 'semua', 'all' => $this->getAppOverview($user),
+                default => $this->getAppFeaturesGuide($arguments),
+            },
+            'manage_kths' => match ($action) {
+                'list' => $this->getKths($arguments, $user),
+                'detail' => $this->getKthDetail($arguments, $user),
+                'create' => $this->createKthFromAi($arguments, $user),
+                'update' => $this->updateKthFromAi($arguments, $user),
+                'add_member' => $this->addKthMemberFromAi($arguments, $user),
+                default => ['ok' => false, 'error' => 'Aksi KTH tidak dikenali.'],
+            },
             'get_kths' => $this->getKths($arguments, $user),
             'get_kth_detail' => $this->getKthDetail($arguments, $user),
 
@@ -590,6 +630,203 @@ class AiAgentToolService
                 'error' => 'Detail KTH tidak dapat dimuat saat ini.',
             ];
         }
+    }
+
+    private function createKthFromAi(array $arguments, User $user): array
+    {
+        if (!Schema::hasTable('kths')) {
+            return ['ok' => false, 'error' => 'Fitur KTH belum tersedia pada database ini.'];
+        }
+
+        $namaKth = trim((string) ($arguments['nama_kth'] ?? ''));
+        if ($namaKth === '') {
+            return ['ok' => false, 'error' => 'Nama KTH wajib diisi.'];
+        }
+
+        if ($guard = $this->requireConfirmation($arguments, ['nama_kth' => $namaKth], 'pembuatan data KTH')) {
+            return $guard;
+        }
+
+        $payload = [
+            'user_id' => $user->id,
+            'nama_kth' => Str::limit($namaKth, 255, ''),
+            'status_kth' => 'aktif',
+            'status_legalitas' => 'belum_lengkap',
+            'satuan_luas' => 'Ha',
+            'ketua' => !empty($arguments['ketua']) ? Str::limit(trim((string) $arguments['ketua']), 255, '') : null,
+            'sekretaris' => !empty($arguments['sekretaris']) ? Str::limit(trim((string) $arguments['sekretaris']), 255, '') : null,
+            'bendahara' => !empty($arguments['bendahara']) ? Str::limit(trim((string) $arguments['bendahara']), 255, '') : null,
+            'jumlah_anggota' => isset($arguments['jumlah_anggota']) ? max(0, (int) $arguments['jumlah_anggota']) : null,
+            'desa_kelurahan' => !empty($arguments['desa_kelurahan']) ? Str::limit(trim((string) $arguments['desa_kelurahan']), 150, '') : null,
+            'kecamatan' => !empty($arguments['kecamatan']) ? Str::limit(trim((string) $arguments['kecamatan']), 150, '') : null,
+            'kabupaten_kota' => !empty($arguments['kabupaten_kota']) ? Str::limit(trim((string) $arguments['kabupaten_kota']), 150, '') : null,
+            'bidang_kegiatan' => !empty($arguments['bidang_kegiatan']) ? Str::limit(trim((string) $arguments['bidang_kegiatan']), 255, '') : null,
+        ];
+
+        $kth = Kth::create($payload);
+        $touched = array_keys(array_filter($payload, fn ($v) => $v !== null));
+        $this->kthLeadershipSync->syncFromKthForm($kth, (int) $user->id, $touched, isCreate: true);
+        $kth->refresh();
+
+        return [
+            'ok' => true,
+            'message' => 'Data KTH berhasil dibuat.',
+            'kth' => [
+                'id' => $kth->id,
+                'nama_kth' => $kth->nama_kth,
+                'ketua' => $kth->ketua,
+                'sekretaris' => $kth->sekretaris,
+                'bendahara' => $kth->bendahara,
+                'status_legalitas' => $kth->status_legalitas,
+            ],
+        ];
+    }
+
+    private function updateKthFromAi(array $arguments, User $user): array
+    {
+        if (!Schema::hasTable('kths')) {
+            return ['ok' => false, 'error' => 'Fitur KTH belum tersedia pada database ini.'];
+        }
+
+        $kthId = (int) ($arguments['kth_id'] ?? 0);
+        if ($kthId <= 0) {
+            return ['ok' => false, 'error' => 'ID KTH tidak valid.'];
+        }
+
+        $kth = Kth::find($kthId);
+        if (!$kth) {
+            return ['ok' => false, 'error' => 'Data KTH tidak ditemukan.'];
+        }
+        if (!$this->isAdmin($user) && (int) $kth->user_id !== (int) $user->id) {
+            return ['ok' => false, 'error' => 'Anda tidak memiliki izin mengubah data KTH ini.'];
+        }
+
+        if ($guard = $this->requireConfirmation($arguments, ['kth_id' => $kthId], 'pembaruan data KTH')) {
+            return $guard;
+        }
+
+        $updates = [];
+        foreach (['nama_kth', 'ketua', 'sekretaris', 'bendahara', 'desa_kelurahan', 'kecamatan', 'kabupaten_kota', 'bidang_kegiatan'] as $field) {
+            if (array_key_exists($field, $arguments) && trim((string) $arguments[$field]) !== '') {
+                $updates[$field] = Str::limit(trim((string) $arguments[$field]), 255, '');
+            }
+        }
+        if (array_key_exists('jumlah_anggota', $arguments) && $arguments['jumlah_anggota'] !== null) {
+            $updates['jumlah_anggota'] = max(0, (int) $arguments['jumlah_anggota']);
+        }
+        if (empty($updates)) {
+            return ['ok' => false, 'error' => 'Tidak ada perubahan data KTH yang diberikan.'];
+        }
+
+        $kth->update($updates);
+        $this->kthLeadershipSync->syncFromKthForm($kth, (int) $user->id, array_keys($updates), isCreate: false);
+        $kth->refresh();
+
+        return [
+            'ok' => true,
+            'message' => 'Data KTH berhasil diperbarui.',
+            'kth' => [
+                'id' => $kth->id,
+                'nama_kth' => $kth->nama_kth,
+                'ketua' => $kth->ketua,
+                'sekretaris' => $kth->sekretaris,
+                'bendahara' => $kth->bendahara,
+            ],
+        ];
+    }
+
+    private function addKthMemberFromAi(array $arguments, User $user): array
+    {
+        if (!Schema::hasTable('kths') || !Schema::hasTable('kth_members')) {
+            return ['ok' => false, 'error' => 'Fitur anggota KTH belum tersedia pada database ini.'];
+        }
+
+        $kthId = (int) ($arguments['kth_id'] ?? 0);
+        $namaLengkap = trim((string) ($arguments['nama_lengkap'] ?? ''));
+        if ($kthId <= 0 || $namaLengkap === '') {
+            return ['ok' => false, 'error' => 'ID KTH dan nama lengkap anggota wajib diisi.'];
+        }
+
+        $kth = Kth::find($kthId);
+        if (!$kth) {
+            return ['ok' => false, 'error' => 'Data KTH tidak ditemukan.'];
+        }
+        if (!$this->isAdmin($user) && (int) $kth->user_id !== (int) $user->id) {
+            return ['ok' => false, 'error' => 'Anda tidak memiliki izin mengelola anggota KTH ini.'];
+        }
+
+        if ($guard = $this->requireConfirmation($arguments, ['kth_id' => $kthId, 'nama_lengkap' => $namaLengkap], 'penambahan anggota KTH')) {
+            return $guard;
+        }
+
+        $jabatan = KthLeadershipSyncService::normalizeJabatan((string) ($arguments['jabatan'] ?? 'Anggota'));
+        $member = KthMember::create([
+            'kth_id' => $kth->id,
+            'user_id' => $kth->user_id ?: $user->id,
+            'nama_lengkap' => Str::limit($namaLengkap, 255, ''),
+            'jabatan' => $jabatan,
+            'no_telepon' => !empty($arguments['no_telepon']) ? Str::limit(trim((string) $arguments['no_telepon']), 50, '') : null,
+            'is_active' => true,
+        ]);
+
+        $member = $this->kthLeadershipSync->syncAfterMemberSave($kth, $member);
+
+        return [
+            'ok' => true,
+            'message' => "Anggota {$member->nama_lengkap} ({$member->jabatan}) berhasil ditambahkan.",
+            'member' => [
+                'id' => $member->id,
+                'nama_lengkap' => $member->nama_lengkap,
+                'jabatan' => $member->jabatan,
+            ],
+        ];
+    }
+
+    private function getReportSummary(User $user): array
+    {
+        $query = Report::query();
+        if (!$this->isAdmin($user)) {
+            $query->where('user_id', $user->id);
+        }
+
+        $total = (clone $query)->count();
+        $byStatus = [
+            'draft' => (clone $query)->where('status', 'draft')->count(),
+            'terkirim' => (clone $query)->where('status', 'terkirim')->count(),
+            'diperiksa' => (clone $query)->where('status', 'diperiksa')->count(),
+            'disetujui' => (clone $query)->where('status', 'disetujui')->count(),
+            'ditolak' => (clone $query)->where('status', 'ditolak')->count(),
+        ];
+
+        $monitoringQuery = (clone $query)->where('report_type', 'monitoring');
+        $monitoringCount = (clone $monitoringQuery)->count();
+        $avgProgress = $monitoringCount > 0
+            ? round((float) (clone $monitoringQuery)->avg('progress_percentage'), 1)
+            : 0.0;
+
+        $recent = (clone $query)
+            ->orderByDesc('activity_date')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get(['id', 'title', 'status', 'report_type', 'activity_date', 'progress_percentage'])
+            ->map(fn (Report $r) => [
+                'id' => $r->id,
+                'judul' => $r->title,
+                'status' => $r->status,
+                'jenis' => $r->report_type,
+                'tanggal' => $r->activity_date ? $r->activity_date->format('Y-m-d') : null,
+                'capaian_persen' => $r->progress_percentage,
+            ])->all();
+
+        return [
+            'ok' => true,
+            'scope' => $this->isAdmin($user) ? 'semua_pengguna' : 'akun_pribadi',
+            'total_laporan' => $total,
+            'per_status' => $byStatus,
+            'total_monitoring' => $monitoringCount,
+            'rata_rata_capaian_monitoring_persen' => $avgProgress,
+            'laporan_terbaru' => $recent,
+        ];
     }
 
     private function requireConfirmation(array $arguments, array $preview, string $actionLabel): ?array
@@ -1772,6 +2009,34 @@ class AiAgentToolService
         }
 
         return ['ok' => true, 'topic' => 'umum', 'guides' => $guides];
+    }
+
+    private function getAppOverview(User $user): array
+    {
+        $isAdmin = $this->isAdmin($user);
+        $reportQuery = $isAdmin ? Report::query() : Report::where('user_id', $user->id);
+        $scheduleQuery = $isAdmin ? Schedule::query() : Schedule::where('user_id', $user->id);
+
+        $overview = [
+            'ok' => true,
+            'role' => $isAdmin ? 'admin' : 'user',
+            'total_laporan' => $reportQuery->count(),
+            'total_jadwal_aktif' => (clone $scheduleQuery)->where('is_completed', false)->count(),
+            'total_materi' => Schema::hasTable('materials') ? Material::count() : 0,
+            'total_kth' => Schema::hasTable('kths')
+                ? ($isAdmin ? Kth::count() : Kth::where('user_id', $user->id)->count())
+                : 0,
+            'notifikasi_belum_dibaca' => Schema::hasTable('app_notifications')
+                ? AppNotification::where('user_id', $user->id)->where('is_read', false)->count()
+                : 0,
+        ];
+
+        if ($isAdmin) {
+            $overview['total_pengguna'] = User::count();
+            $overview['total_tiket_kendala'] = Schema::hasTable('bug_reports') ? BugReport::count() : 0;
+        }
+
+        return $overview;
     }
 
     private function isAllowedDriveUrl(string $url): bool

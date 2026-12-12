@@ -114,6 +114,14 @@ class SupabaseOrSanctumAuth
         return $next($request);
     }
 
+    public static function forgetCachedToken(?string $token): void
+    {
+        $clean = trim((string) $token);
+        if ($clean !== '') {
+            Cache::forget('supabase_jwt_user_' . hash('sha256', $clean));
+        }
+    }
+
     /**
      * Memverifikasi JWT Supabase (lokal HS256 bila secret tersedia, atau via /auth/v1/user).
      *

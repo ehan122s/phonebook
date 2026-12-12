@@ -57,7 +57,16 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
+      try {
+        await _authInitialization.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () {},
+        );
+      } catch (e) {
+        debugPrint('Google auth init warning: $e');
+      }
       LaporanService.clearCache();
+      if (!mounted) return;
       await GoogleAuthService.signInWithGoogle(context);
     } catch (e) {
       if (mounted) {
@@ -124,30 +133,59 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
-      await _authInitialization;
+      try {
+        await _authInitialization;
+      } catch (e) {
+        debugPrint('Auth initialization warning: $e');
+      }
 
-      final response = await http
-          .post(
-            Uri.parse('$baseUrl/api/login'),
-            headers: {
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode({'email': inputEmail, 'password': inputPassword}),
-          )
-          .timeout(const Duration(seconds: 15));
+      Future<http.Response> sendLoginRequest() {
+        return http
+            .post(
+              Uri.parse('$baseUrl/api/login'),
+              headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode({'email': inputEmail, 'password': inputPassword}),
+            )
+            .timeout(const Duration(seconds: 28));
+      }
+
+      http.Response response;
+      try {
+        response = await sendLoginRequest();
+      } on TimeoutException {
+        // Retry 1x untuk mengatasi serverless cold start (Vercel + Supabase)
+        response = await sendLoginRequest();
+      } on http.ClientException {
+        response = await sendLoginRequest();
+      }
 
       Map<String, dynamic> data = {};
+      bool isValidJson = false;
       try {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
           data = decoded;
+          isValidJson = true;
         }
       } on FormatException {
         // Proxy/server error pages are not always JSON.
       }
 
       if (!mounted) return;
+
+      if (!isValidJson && response.statusCode == 200) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Respons server tidak valid. Periksa jaringan atau VPN/DNS Anda.',
+            ),
+          ),
+        );
+        return;
+      }
 
       if (response.statusCode == 200 &&
           data['success'] == true &&
@@ -269,14 +307,17 @@ class _LoginPageState extends State<LoginPage> {
         );
       }
     } catch (e) {
+      debugPrint('Login error: $e');
       if (!mounted) return;
       final errorMsg = e is TimeoutException
           ? 'Server terlalu lama merespons. Silakan coba login kembali.'
           : e is SocketException
-              ? 'Tidak ada koneksi internet. Periksa jaringan Anda.'
-              : e is http.ClientException
-                  ? 'Koneksi ke server terganggu. Periksa jaringan Anda lalu coba lagi.'
-              : 'Gagal terhubung ke server. Silakan coba beberapa saat lagi.';
+              ? 'Tidak ada koneksi internet atau server tidak terjangkau. Periksa jaringan/DNS Anda.'
+              : e is HandshakeException || e is TlsException
+                  ? 'Koneksi aman (SSL/TLS) ke server gagal. Periksa tanggal & waktu perangkat atau jaringan Anda.'
+                  : e is http.ClientException
+                      ? 'Koneksi ke server terganggu. Periksa jaringan Anda lalu coba lagi.'
+                      : 'Gagal terhubung ke server. Silakan coba beberapa saat lagi.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(errorMsg)),
       );

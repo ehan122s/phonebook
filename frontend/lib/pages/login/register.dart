@@ -118,9 +118,19 @@ class _RegisterPageState extends State<RegisterPage> {
           )
           .timeout(const Duration(seconds: 25));
 
-      final dynamic decoded = jsonDecode(response.body);
-      final Map<String, dynamic> data =
-          decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+      Map<String, dynamic> data = {};
+      try {
+        final dynamic decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          data = decoded;
+        }
+      } on FormatException {
+        if (!mounted) return;
+        _showErrorSnackBar(
+          'Respons server tidak valid (HTTP ${response.statusCode}). Silakan coba beberapa saat lagi.',
+        );
+        return;
+      }
 
       if (!mounted) return;
 
@@ -213,9 +223,14 @@ class _RegisterPageState extends State<RegisterPage> {
       _showErrorSnackBar(
         'Tidak dapat terhubung ke server. Pastikan perangkat terhubung ke internet.',
       );
+    } on HandshakeException {
+      if (!mounted) return;
+      _showErrorSnackBar(
+        'Koneksi aman (SSL/TLS) gagal. Periksa tanggal & waktu perangkat Anda.',
+      );
     } catch (e) {
       if (!mounted) return;
-      _showErrorSnackBar('Terjadi kesalahan saat mendaftar: $e');
+      _showErrorSnackBar('Gagal mendaftar ke server. Silakan coba lagi.');
     } finally {
       if (mounted) {
         setState(() {

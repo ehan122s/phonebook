@@ -583,8 +583,8 @@ class KthService {
           await db.update(
             'offline_kth_legalitas',
             {'sync_status': 'error'},
-            where: 'local_id = ?',
-            whereArgs: [doc['local_id']],
+            where: 'id = ?',
+            whereArgs: [doc['id']],
           );
           continue;
         }

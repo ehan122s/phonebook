@@ -8,6 +8,7 @@ import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../constants/api_constants.dart';
 import '../../services/token_storage_service.dart';
 class NativeMaterialPreviewBody extends StatefulWidget {
   final Map<String, dynamic> material;
@@ -201,9 +202,19 @@ class _NativeMaterialPreviewBodyState extends State<NativeMaterialPreviewBody> {
     });
 
     try {
+      final targetUri = Uri.parse(widget.previewUrl);
+      final apiHost =
+          Uri.tryParse(ApiConstants.baseUrl)?.host.toLowerCase() ?? '';
+      final headers = <String, String>{};
+      if (apiHost.isNotEmpty && targetUri.host.toLowerCase() == apiHost) {
+        final token = await TokenStorageService.getToken();
+        if (token.isNotEmpty && !token.startsWith('offline_')) {
+          headers['Authorization'] = 'Bearer $token';
+        }
+      }
       final res = await http
-          .get(Uri.parse(widget.previewUrl))
-          .timeout(const Duration(seconds: 15));
+          .get(targetUri, headers: headers.isEmpty ? null : headers)
+          .timeout(const Duration(seconds: 20));
       if (!mounted) return;
       if (res.statusCode == 200) {
         setState(() {

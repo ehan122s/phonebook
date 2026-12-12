@@ -318,6 +318,8 @@ class UserController extends Controller
         }
 
         $validated = $request->validate([
+            'date_from' => 'nullable|date_format:Y-m-d',
+            'date_to' => 'nullable|date_format:Y-m-d',
             'compare_from' => 'nullable|date_format:Y-m-d',
             'compare_to' => 'nullable|date_format:Y-m-d',
         ]);
@@ -475,6 +477,7 @@ class UserController extends Controller
         try {
             $lastActiveUsers = User::select('id', 'name', 'email', 'role', 'status', 'wilayah', 'updated_at')
                 ->orderByDesc('updated_at')
+                ->limit(10)
                 ->get()
                 ->map(function ($u) use ($reportAggByUser) {
                     $agg = $reportAggByUser[(string) $u->id] ?? ['count' => 0, 'last_at' => null];
@@ -490,7 +493,6 @@ class UserController extends Controller
                     ];
                 })
                 ->sortByDesc(fn ($u) => (string) ($u['last_activity_at'] ?? ''))
-                ->take(10)
                 ->values();
         } catch (\Throwable $e) {
             $lastActiveUsers = collect();

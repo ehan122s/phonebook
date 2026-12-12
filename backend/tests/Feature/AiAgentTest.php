@@ -379,4 +379,107 @@ class AiAgentTest extends TestCase
                 ],
             ]);
     }
+
+    public function test_ai_falls_back_to_gemini_free_provider_when_groq_is_rate_limited(): void
+    {
+        config()->set('services.groq.gemini_api_key', 'fake_gemini_key_for_test');
+        config()->set('services.groq.gemini_model', 'gemini-2.5-flash-lite');
+
+        Http::fake([
+            'api.groq.com/*' => Http::response(['error' => ['message' => 'Rate limit reached']], 429),
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'model' => 'gemini-2.5-flash-lite',
+                'choices' => [
+                    ['message' => ['role' => 'assistant', 'content' => 'Berhasil via Gemini cadangan.']],
+                ],
+            ], 200),
+        ]);
+
+        Sanctum::actingAs($this->user1);
+        $res = $this->postJson('/api/ai/chat', ['message' => 'Halo']);
+
+        $res->assertStatus(200)
+            ->assertJson([
+                'success' => true,
+                'data' => [
+                    'reply' => 'Berhasil via Gemini cadangan.',
+                    'model' => 'gemini-2.5-flash-lite',
+                ],
+            ]);
+    }
+
+    public function test_ai_cooldown_skips_rate_limited_model_on_subsequent_requests(): void
+    {
+        config()->set('services.groq.fallback_model', 'llama-3.1-8b-instant');
+        config()->set('services.groq.fallback_models', 'llama-3.1-8b-instant');
+
+        Http::fake([
+            'api.groq.com/*' => Http::sequence()
+                ->push(['error' => ['message' => 'Rate limit reached']], 429)
+                ->push([
+                    'model' => 'llama-3.1-8b-instant',
+                    'choices' => [
+                        ['message' => ['role' => 'assistant', 'content' => 'Respon pertama via fallback.']],
+                    ],
+                ], 200)
+                ->push([
+                    'model' => 'llama-3.1-8b-instant',
+                    'choices' => [
+                        ['message' => ['role' => 'assistant', 'content' => 'Langsung ke model sehat tanpa hit 429 lagi.']],
+                    ],
+                ], 200),
+        ]);
+
+        Sanctum::actingAs($this->user1);
+        $this->postJson('/api/ai/chat', ['message' => 'Pertanyaan 1'])->assertStatus(200);
+        $second = $this->postJson('/api/ai/chat', ['message' => 'Pertanyaan 2'])->assertStatus(200);
+
+        $second->assertJsonPath('data.reply', 'Langsung ke model sehat tanpa hit 429 lagi.');
+        // Request 1 hit 2x (primary 429 + fallback 200), Request 2 langsung hit 1x (total 3 HTTP calls)
+        Http::assertSentCount(3);
+    }
+
+    public function test_ai_tools_can_manage_kths_report_summary_and_app_overview(): void
+    {
+        $toolService = app(\App\Services\AiAgentToolService::class);
+
+        // 1. AI membuat KTH dengan Bendahara dan menambah anggota baru sebagai Bendahara
+        $kthRes = $toolService->executeTool('manage_kths', [
+            'action' => 'create',
+            'nama_kth' => 'KTH AI Hijau',
+            'ketua' => 'Asep',
+            'bendahara' => 'Siti',
+            'confirmed' => true,
+        ], $this->user1);
+        $this->assertTrue($kthRes['ok']);
+        $kthId = $kthRes['kth']['id'];
+
+        $addMember = $toolService->executeTool('manage_kths', [
+            'action' => 'add_member',
+            'kth_id' => $kthId,
+            'nama_lengkap' => 'Rina',
+            'jabatan' => 'Bendahara',
+            'confirmed' => true,
+        ], $this->user1);
+        $this->assertTrue($addMember['ok']);
+        $this->assertDatabaseHas('kths', ['id' => $kthId, 'bendahara' => 'Rina']);
+
+        // 2. User2 tidak boleh memodifikasi KTH milik User1 via AI
+        $blocked = $toolService->executeTool('manage_kths', [
+            'action' => 'add_member',
+            'kth_id' => $kthId,
+            'nama_lengkap' => 'Penyusup',
+            'confirmed' => true,
+        ], $this->user2);
+        $this->assertFalse($blocked['ok']);
+
+        // 3. Summary laporan & overview aplikasi (user biasa tidak melihat total_pengguna admin)
+        $summary = $toolService->executeTool('manage_reports', ['action' => 'summary'], $this->user1);
+        $this->assertTrue($summary['ok']);
+        $this->assertArrayHasKey('total_laporan', $summary);
+
+        $overview = $toolService->executeTool('get_app_info', ['topic' => 'overview'], $this->user1);
+        $this->assertTrue($overview['ok']);
+        $this->assertArrayNotHasKey('total_pengguna', $overview);
+    }
 }

@@ -209,4 +209,53 @@ class AppUpdateTest extends TestCase
         $canceledEmbed = DiscordAppUpdateService::buildCanceledEmbed($update, '@Admin (123)');
         $this->assertStringContainsString('DIBATALKAN', $canceledEmbed['title']);
     }
+
+    public function test_store_validates_sha256_file_size_and_check_supports_version_code()
+    {
+        Sanctum::actingAs(User::factory()->create([
+            'role' => 'admin',
+            'status' => 'Aktif',
+        ]));
+
+        // Tolak checksum tidak valid
+        $this->postJson('/api/app-update', [
+            'version' => '99.6.0',
+            'title' => 'Update Invalid Checksum',
+            'description' => 'Test',
+            'apk_url' => 'https://github.com/ehan122s/phonebook/releases/download/v99.6.0/app.apk',
+            'sha256_checksum' => 'not-a-valid-sha256',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['sha256_checksum']);
+
+        $validSha = str_repeat('a1', 32);
+        $created = $this->postJson('/api/app-update', [
+            'version' => '99.6.0',
+            'version_code' => 25,
+            'title' => 'Update Checksum Valid',
+            'description' => 'Dengan metadata lengkap',
+            'apk_url' => 'https://github.com/ehan122s/phonebook/releases/download/v99.6.0/app.apk',
+            'file_size' => 31457280,
+            'sha256_checksum' => strtoupper($validSha),
+            'is_published' => true,
+        ]);
+
+        $created->assertStatus(201)
+            ->assertJsonPath('data.version_code', 25)
+            ->assertJsonPath('data.file_size', 31457280)
+            ->assertJsonPath('data.sha256_checksum', $validSha);
+
+        // Versi SemVer sama (99.6.0), tapi version_code client lebih kecil -> has_update = true
+        $this->postJson('/api/app-update/check', [
+            'version' => '99.6.0',
+            'version_code' => 24,
+        ])->assertStatus(200)
+            ->assertJsonPath('data.has_update', true);
+
+        // Versi SemVer sama & version_code sama -> has_update = false
+        $this->postJson('/api/app-update/check', [
+            'version' => '99.6.0',
+            'version_code' => 25,
+        ])->assertStatus(200)
+            ->assertJsonPath('data.has_update', false);
+    }
 }

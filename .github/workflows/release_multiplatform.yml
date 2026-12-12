@@ -84,11 +84,16 @@ jobs:
         working-directory: frontend
         run: flutter build apk --release --android-skip-build-dependency-validation
 
-      - name: Rename APK Artifact
+      - name: Rename APK Artifact & Generate SHA-256
         run: |
           mkdir -p dist-release
-          cp frontend/build/app/outputs/flutter-apk/app-release.apk \
-            "dist-release/phonebook-${{ needs.prepare.outputs.tag }}-android.apk"
+          APK_FILE="dist-release/phonebook-${{ needs.prepare.outputs.tag }}-android.apk"
+          cp frontend/build/app/outputs/flutter-apk/app-release.apk "$APK_FILE"
+          sha256sum "$APK_FILE" | awk '{print $1}' > "${APK_FILE}.sha256"
+          FILE_SIZE=$(stat -c%s "$APK_FILE")
+          SHA256_SUM=$(cat "${APK_FILE}.sha256")
+          echo "APK Size: ${FILE_SIZE} bytes"
+          echo "APK SHA-256: ${SHA256_SUM}"
 
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4

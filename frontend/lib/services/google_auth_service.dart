@@ -38,6 +38,11 @@ class GoogleAuthService {
   static Future<void> signOut() async {
     LaporanService.clearCache();
     try {
+      await TokenStorageService.clearToken();
+    } catch (e) {
+      debugPrint('TokenStorageService clearToken warning: $e');
+    }
+    try {
       if (_isSupabaseReady) {
         await supa.Supabase.instance.client.auth.signOut();
       }
@@ -224,7 +229,7 @@ class GoogleAuthService {
               'Authorization': 'Bearer $jwt',
             },
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 28));
 
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body);
@@ -475,16 +480,40 @@ class GoogleAuthService {
               'id_token': idToken,
             }),
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 28));
 
-      final authBody = jsonDecode(authResponse.body);
+      Map<String, dynamic> authBody = {};
+      try {
+        final decoded = jsonDecode(authResponse.body);
+        if (decoded is Map<String, dynamic>) {
+          authBody = decoded;
+        }
+      } on FormatException {
+        safelyCloseDialog();
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Respons server tidak valid (HTTP ${authResponse.statusCode}). Silakan coba lagi.',
+              ),
+              backgroundColor: const Color(0xFFC62828),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+
       if ((authResponse.statusCode != 200 && authResponse.statusCode != 201) ||
           authBody['success'] != true ||
           authBody['data'] == null ||
           (authBody['data']['token'] ?? '').toString().trim().isEmpty) {
         safelyCloseDialog();
-        final msg = (authBody is Map ? authBody['message'] : null)?.toString() ??
-            'Otentikasi Google ditolak oleh server.';
+        final msg = (authBody['message'] ?? '').toString().trim().isNotEmpty
+            ? authBody['message'].toString()
+            : (authResponse.statusCode >= 500
+                ? 'Server sedang mengalami gangguan (HTTP ${authResponse.statusCode}).'
+                : 'Otentikasi Google ditolak oleh server.');
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -599,7 +628,7 @@ class GoogleAuthService {
               'whatsapp_number': wa,
             }),
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 28));
 
       final resData = jsonDecode(response.body);
       if ((response.statusCode != 200 && response.statusCode != 201) ||

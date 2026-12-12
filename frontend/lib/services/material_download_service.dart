@@ -183,20 +183,25 @@ class MaterialDownloadService {
         }
       }
 
-      // Siapkan headers autentikasi Sanctum Bearer Token
+      // Siapkan headers autentikasi Sanctum Bearer Token (HANYA untuk host API internal)
       final token = await TokenStorageService.getToken();
-      final headers = <String, String>{
-        'Accept': '*/*',
-      };
-      if (token.isNotEmpty && !token.startsWith('offline_')) {
-        headers['Authorization'] = 'Bearer $token';
-      }
+      final apiHost = Uri.tryParse(ApiConstants.baseUrl)?.host.toLowerCase() ?? '';
+      int? lastHttpStatus;
 
       // Coba unduh dari URL kandidat server jika online
       if (isOnline && candidateUris.isNotEmpty) {
         for (final uri in candidateUris) {
           try {
-            final res = await http.get(uri, headers: headers).timeout(
+            final isInternalApiHost =
+                apiHost.isNotEmpty && uri.host.toLowerCase() == apiHost;
+            final reqHeaders = <String, String>{
+              'Accept': '*/*',
+              if (isInternalApiHost &&
+                  token.isNotEmpty &&
+                  !token.startsWith('offline_'))
+                'Authorization': 'Bearer $token',
+            };
+            final res = await http.get(uri, headers: reqHeaders).timeout(
               const Duration(seconds: 20),
             );
 
@@ -226,6 +231,8 @@ class MaterialDownloadService {
                   error: saveRes.error,
                 );
               }
+            } else {
+              lastHttpStatus = res.statusCode;
             }
           } catch (e) {
             debugPrint('Download error from candidate $uri: $e');
@@ -237,10 +244,17 @@ class MaterialDownloadService {
       final rawId = (material['id'] ?? '').toString().trim();
       final isServerMaterial = rawId.isNotEmpty && !rawId.startsWith('MAT-') && int.tryParse(rawId) != null;
       if (isServerMaterial) {
+        final failMsg = lastHttpStatus == 401 || lastHttpStatus == 403
+            ? 'Sesi login tidak valid untuk mengunduh materi ini. Silakan login kembali.'
+            : lastHttpStatus == 404
+                ? 'Berkas materi tidak ditemukan di server (HTTP 404).'
+                : lastHttpStatus != null
+                    ? 'Server gagal mengirimkan berkas materi (HTTP $lastHttpStatus).'
+                    : 'Gagal mengunduh file asli materi dari server. Periksa koneksi internet atau coba lagi.';
         return DownloadResult(
           success: false,
           fileName: safeFileName,
-          message: 'Gagal mengunduh file asli materi dari server. Periksa koneksi internet atau coba lagi.',
+          message: failMsg,
         );
       }
 
