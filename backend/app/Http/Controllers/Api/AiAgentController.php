@@ -50,15 +50,33 @@ class AiAgentController extends Controller
         }
 
         $validated = $request->validate([
-            'message' => ['required', 'string', 'min:1', 'max:2000'],
+            'message' => ['nullable', 'string', 'max:2000'],
             'history' => ['nullable', 'array', 'max:20'],
             'history.*.role' => ['required_with:history', 'string', 'in:user,assistant'],
             'history.*.content' => ['required_with:history', 'string', 'max:4000'],
+            'attachment' => ['nullable', 'array'],
+            'attachment.type' => ['required_with:attachment', 'string', 'in:image,document'],
+            'attachment.name' => ['required_with:attachment', 'string', 'max:255'],
+            'attachment.mime_type' => ['nullable', 'string', 'max:100'],
+            'attachment.image_base64' => ['nullable', 'string', 'max:2800000'],
+            'attachment.text_content' => ['nullable', 'string', 'max:12000'],
         ], [
-            'message.required' => 'Pesan tidak boleh kosong.',
             'message.max' => 'Pesan maksimal terdiri dari 2000 karakter.',
             'history.max' => 'Riwayat percakapan melebihi batas maksimal.',
+            'attachment.image_base64.max' => 'Ukuran foto lampiran terlalu besar. Gunakan foto yang lebih kecil.',
         ]);
+
+        $messageText = trim((string) ($validated['message'] ?? ''));
+        $attachment = $validated['attachment'] ?? null;
+        if ($messageText === '' && empty($attachment)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesan atau lampiran file/foto tidak boleh kosong.',
+            ], 422);
+        }
+        if ($messageText === '') {
+            $messageText = 'Tolong analisis file atau foto yang saya lampirkan ini.';
+        }
 
         $reservedUsage = $this->dailyUsage->reserveUsage($user);
         if ($reservedUsage === null) {
@@ -75,8 +93,9 @@ class AiAgentController extends Controller
         try {
             $result = $this->agent->chat(
                 $user,
-                $validated['message'],
-                $validated['history'] ?? []
+                $messageText,
+                $validated['history'] ?? [],
+                is_array($attachment) ? $attachment : null
             );
 
             return response()->json([

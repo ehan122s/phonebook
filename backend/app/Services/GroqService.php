@@ -133,6 +133,29 @@ class GroqService
         }
     }
 
+    private function hasVisionContent(array $messages): bool
+    {
+        foreach ($messages as $msg) {
+            if (!is_array($msg) || !is_array($msg['content'] ?? null)) {
+                continue;
+            }
+            foreach ($msg['content'] as $part) {
+                if (is_array($part) && ($part['type'] ?? '') === 'image_url') {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private function isVisionCapableModel(string $model): bool
+    {
+        $lower = strtolower($model);
+        return str_contains($lower, 'llama-4')
+            || str_contains($lower, 'vision')
+            || str_contains($lower, 'gemini');
+    }
+
     /**
      * Mengirim permintaan chat completions ke Groq API dengan multi-model & multi-provider fallback.
      *
@@ -147,6 +170,15 @@ class GroqService
         int $maxTokens = 1024
     ): array {
         $candidates = $this->buildProviderCandidates();
+        if ($this->hasVisionContent($messages)) {
+            $visionCandidates = array_values(array_filter(
+                $candidates,
+                fn (array $c) => $this->isVisionCapableModel($c['model'])
+            ));
+            if (!empty($visionCandidates)) {
+                $candidates = $visionCandidates;
+            }
+        }
         $timeout = max(5, (int) config('services.groq.timeout', 25));
 
         if (empty($candidates)) {

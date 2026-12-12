@@ -1,9 +1,16 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/ai_agent_service.dart';
+import '../../services/image_compression_service.dart';
 
 class AiAgentPage extends StatefulWidget {
   const AiAgentPage({super.key});
@@ -29,6 +36,8 @@ class _AiAgentPageState extends State<AiAgentPage> {
   String? _lastFailedPrompt;
   AiUsageInfo? _usage;
   bool _isLoadingUsage = true;
+  AiAttachment? _pendingAttachment;
+  final ImagePicker _imagePicker = ImagePicker();
 
   static const List<String> _starterPrompts = [
     'Rangkum laporan terbaru saya',
@@ -179,6 +188,196 @@ class _AiAgentPageState extends State<AiAgentPage> {
     });
   }
 
+  Future<void> _showAttachmentSheet() async {
+    if (_isThinking) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            const Text(
+              'Lampirkan ke Asisten AI',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE8F2E8),
+                child: Icon(Icons.camera_alt_rounded, color: kPrimary),
+              ),
+              title: const Text('Ambil Foto (Kamera)'),
+              subtitle: const Text('Foto kegiatan atau dokumen lapangan'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickPhoto(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE8F2E8),
+                child: Icon(Icons.photo_library_rounded, color: kPrimary),
+              ),
+              title: const Text('Pilih Foto (Galeri)'),
+              subtitle: const Text('JPG, PNG, atau WEBP'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickPhoto(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE8F2E8),
+                child: Icon(Icons.description_rounded, color: kPrimary),
+              ),
+              title: const Text('Pilih File / Dokumen'),
+              subtitle: const Text('TXT, CSV, JSON, MD, PDF, Word, atau Foto'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickDocumentFile();
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickPhoto(ImageSource source) async {
+    try {
+      final picked = await _imagePicker.pickImage(source: source);
+      if (picked == null || !mounted) return;
+      final rawBytes = await picked.readAsBytes();
+      final compressed = await ImageCompressionService.compressReportPhoto(rawBytes);
+      final compressedBytes = compressed.bytes;
+      if (compressedBytes.length > 1800 * 1024) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Ukuran foto terlalu besar (> 1.8 MB).')),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _pendingAttachment = AiAttachment(
+          type: 'image',
+          name: picked.name,
+          mimeType: 'image/jpeg',
+          imageBase64: base64Encode(compressedBytes),
+          sizeBytes: compressedBytes.length,
+        );
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal memilih foto: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickDocumentFile() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: [
+          'txt', 'csv', 'json', 'md', 'log',
+          'pdf', 'doc', 'docx', 'xls', 'xlsx',
+          'jpg', 'jpeg', 'png', 'webp',
+        ],
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty || !mounted) return;
+      final pf = result.files.first;
+      Uint8List? bytes = pf.bytes;
+      if (bytes == null && !kIsWeb && pf.path != null) {
+        bytes = await File(pf.path!).readAsBytes();
+      }
+      if (bytes == null || bytes.isEmpty || !mounted) return;
+
+      final lowerName = pf.name.toLowerCase();
+      final isImg = lowerName.endsWith('.jpg') ||
+          lowerName.endsWith('.jpeg') ||
+          lowerName.endsWith('.png') ||
+          lowerName.endsWith('.webp');
+
+      if (isImg) {
+        final compressed = await ImageCompressionService.compressReportPhoto(bytes);
+        final compressedBytes = compressed.bytes;
+        if (!mounted) return;
+        setState(() {
+          _pendingAttachment = AiAttachment(
+            type: 'image',
+            name: pf.name,
+            mimeType: 'image/jpeg',
+            imageBase64: base64Encode(compressedBytes),
+            sizeBytes: compressedBytes.length,
+          );
+        });
+        return;
+      }
+
+      if (bytes.length > 5 * 1024 * 1024) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Ukuran dokumen maksimal 5 MB.')),
+          );
+        }
+        return;
+      }
+
+      final isPlainText = lowerName.endsWith('.txt') ||
+          lowerName.endsWith('.csv') ||
+          lowerName.endsWith('.json') ||
+          lowerName.endsWith('.md') ||
+          lowerName.endsWith('.log');
+
+      String extractedText = '';
+      if (isPlainText) {
+        extractedText = utf8.decode(bytes, allowMalformed: true);
+      } else {
+        // Ekstrak teks ASCII/UTF-8 yang terbaca (bermanfaat untuk PDF teks / metadata)
+        final rawDecoded = latin1.decode(bytes, allowInvalid: true);
+        final readable = RegExp(r'[A-Za-z0-9À-ÿ.,;:!?()\-\/\s]{6,}')
+            .allMatches(rawDecoded)
+            .map((m) => m.group(0)!.trim())
+            .where((s) => s.length >= 6)
+            .take(120)
+            .join(' ');
+        extractedText = readable;
+      }
+
+      if (extractedText.length > 10000) {
+        extractedText = extractedText.substring(0, 10000);
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _pendingAttachment = AiAttachment(
+          type: 'document',
+          name: pf.name,
+          mimeType: lowerName.endsWith('.pdf')
+              ? 'application/pdf'
+              : 'application/octet-stream',
+          textContent: extractedText,
+          sizeBytes: bytes!.length,
+        );
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal memilih file: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _sendMessage([String? overrideText]) async {
     if (_isListening) {
       try {
@@ -188,7 +387,13 @@ class _AiAgentPageState extends State<AiAgentPage> {
         setState(() => _isListening = false);
       }
     }
-    final text = (overrideText ?? _inputCtrl.text).trim();
+    final sentAttachment = overrideText == null ? _pendingAttachment : null;
+    final rawText = (overrideText ?? _inputCtrl.text).trim();
+    final text = rawText.isNotEmpty
+        ? rawText
+        : (sentAttachment != null
+            ? 'Tolong analisis ${sentAttachment.isImage ? "foto" : "file"} yang saya lampirkan ini.'
+            : '');
     if (text.isEmpty || _isThinking) return;
 
     if (_usage != null && _usage!.isExhausted) {
@@ -206,6 +411,7 @@ class _AiAgentPageState extends State<AiAgentPage> {
 
     if (overrideText == null) {
       _inputCtrl.clear();
+      _pendingAttachment = null;
     }
 
     // Jika mengulang prompt yang gagal, hapus pesan error terakhir agar rapi
@@ -228,6 +434,8 @@ class _AiAgentPageState extends State<AiAgentPage> {
           role: 'user',
           content: text,
           createdAt: DateTime.now(),
+          attachmentName: sentAttachment?.name,
+          attachmentType: sentAttachment?.type,
         ),
       );
     }
@@ -246,6 +454,7 @@ class _AiAgentPageState extends State<AiAgentPage> {
         history: isRetrySameUserMsg && contextHistory.isNotEmpty
             ? contextHistory.sublist(0, contextHistory.length - 1)
             : contextHistory,
+        attachment: sentAttachment,
       );
 
       if (!mounted) return;
@@ -1129,6 +1338,41 @@ class _AiAgentPageState extends State<AiAgentPage> {
                 ),
               ),
             ],
+            if (isUser && msg.attachmentName != null) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      msg.attachmentType == 'image'
+                          ? Icons.image_rounded
+                          : Icons.description_rounded,
+                      size: 14,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        msg.attachmentName!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (isUser)
               Text(
                 msg.content,
@@ -1285,9 +1529,66 @@ class _AiAgentPageState extends State<AiAgentPage> {
                 ],
               ),
             ),
+          if (_pendingAttachment != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF233329) : const Color(0xFFE8F2E8),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: kPrimary.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _pendingAttachment!.isImage
+                        ? Icons.image_rounded
+                        : Icons.description_rounded,
+                    size: 18,
+                    color: isDark ? const Color(0xFF81C784) : kPrimary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _pendingAttachment!.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    tooltip: 'Hapus lampiran',
+                    onPressed: () => setState(() => _pendingAttachment = null),
+                  ),
+                ],
+              ),
+            ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              SizedBox(
+                width: 44,
+                height: 48,
+                child: IconButton(
+                  onPressed: inputDisabled ? null : _showAttachmentSheet,
+                  tooltip: 'Lampirkan Foto atau File',
+                  icon: Icon(
+                    Icons.attach_file_rounded,
+                    color: isDark ? const Color(0xFF81C784) : kPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
               Expanded(
                 child: TextField(
                   controller: _inputCtrl,

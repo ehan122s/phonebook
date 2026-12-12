@@ -21,12 +21,13 @@ class AiAgentService
     ) {}
 
     /**
-     * Memproses pesan pengguna beserta riwayat percakapan dan mengembalikan balasan AI.
+     * Memproses pesan pengguna beserta riwayat percakapan (dan lampiran opsional) lalu mengembalikan balasan AI.
      *
      * @param array<int, array<string, mixed>> $history
+     * @param array<string, mixed>|null $attachment
      * @return array{reply: string, used_tools: array<int, string>, model: string}
      */
-    public function chat(User $user, string $message, array $history = []): array
+    public function chat(User $user, string $message, array $history = [], ?array $attachment = null): array
     {
         $messages = [
             [
@@ -55,9 +56,40 @@ class AiAgentService
             ];
         }
 
-        $messages[] = [
+        $userContentText = trim($message);
+        $userMessage = null;
+
+        if (is_array($attachment) && !empty($attachment['type'])) {
+            $attType = strtolower(trim((string) $attachment['type']));
+            $attName = Str::limit(trim((string) ($attachment['name'] ?? 'lampiran')), 120, '');
+            $attMime = trim((string) ($attachment['mime_type'] ?? ''));
+
+            if ($attType === 'image' && !empty($attachment['image_base64'])) {
+                $safeMime = in_array(strtolower($attMime), ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'], true)
+                    ? strtolower($attMime === 'image/jpg' ? 'image/jpeg' : $attMime)
+                    : 'image/jpeg';
+                $rawB64 = preg_replace('/\s+/', '', (string) $attachment['image_base64']);
+                if (is_string($rawB64) && $rawB64 !== '') {
+                    $userMessage = [
+                        'role' => 'user',
+                        'content' => [
+                            ['type' => 'text', 'text' => "[Lampiran Foto: {$attName}]\n{$userContentText}"],
+                            ['type' => 'image_url', 'image_url' => ['url' => "data:{$safeMime};base64,{$rawB64}"]],
+                        ],
+                    ];
+                }
+            } elseif ($attType === 'document') {
+                $docText = trim((string) ($attachment['text_content'] ?? ''));
+                $docSummary = $docText !== ''
+                    ? Str::limit($docText, 8000, "\n...(isi dokumen dipotong)...")
+                    : '(File biner terlampir tanpa teks terbaca langsung. Gunakan judul/nama file sebagai referensi.)';
+                $userContentText = "[Lampiran Dokumen: {$attName}]\n{$docSummary}\n\nPermintaan pengguna:\n{$userContentText}";
+            }
+        }
+
+        $messages[] = $userMessage ?? [
             'role' => 'user',
-            'content' => trim($message),
+            'content' => $userContentText,
         ];
 
         $toolDefinitions = $this->tools->getToolDefinitions();

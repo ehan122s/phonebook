@@ -482,4 +482,50 @@ class AiAgentTest extends TestCase
         $this->assertTrue($overview['ok']);
         $this->assertArrayNotHasKey('total_pengguna', $overview);
     }
+
+    public function test_ai_chat_supports_image_and_document_attachments(): void
+    {
+        Http::fake([
+            'api.groq.com/*' => Http::sequence()
+                ->push([
+                    'model' => 'meta-llama/llama-4-scout-17b-16e-instruct',
+                    'choices' => [
+                        ['message' => ['role' => 'assistant', 'content' => 'Foto menunjukkan bibit mahoni sehat.']],
+                    ],
+                ], 200)
+                ->push([
+                    'model' => 'openai/gpt-oss-120b',
+                    'choices' => [
+                        ['message' => ['role' => 'assistant', 'content' => 'Ringkasan dokumen CSV selesai.']],
+                    ],
+                ], 200),
+        ]);
+
+        Sanctum::actingAs($this->user1);
+
+        // 1. Lampiran Foto (tanpa mengetik teks manual)
+        $imgRes = $this->postJson('/api/ai/chat', [
+            'attachment' => [
+                'type' => 'image',
+                'name' => 'bibit_mahoni.jpg',
+                'mime_type' => 'image/jpeg',
+                'image_base64' => base64_encode('fake_jpeg_data'),
+            ],
+        ]);
+        $imgRes->assertStatus(200)
+            ->assertJsonPath('data.reply', 'Foto menunjukkan bibit mahoni sehat.');
+
+        // 2. Lampiran Dokumen Teks
+        $docRes = $this->postJson('/api/ai/chat', [
+            'message' => 'Tolong rangkum data CSV ini',
+            'attachment' => [
+                'type' => 'document',
+                'name' => 'rekap_kth.csv',
+                'mime_type' => 'text/csv',
+                'text_content' => "KTH,Anggota\nLestari,30",
+            ],
+        ]);
+        $docRes->assertStatus(200)
+            ->assertJsonPath('data.reply', 'Ringkasan dokumen CSV selesai.');
+    }
 }
