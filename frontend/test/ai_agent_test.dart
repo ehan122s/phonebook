@@ -46,8 +46,15 @@ void main() {
       expect(find.text('Asisten AI Phonebook'), findsOneWidget);
       expect(find.text('Rangkum laporan terbaru saya'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
+      expect(find.byIcon(Icons.add_rounded), findsOneWidget);
       expect(find.byIcon(Icons.mic_none_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.add_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Upload file'), findsOneWidget);
+      expect(find.text('Pilih foto galeri'), findsOneWidget);
+      expect(find.text('Ambil foto kamera'), findsOneWidget);
     });
 
     testWidgets('AiAgentPage renders AI Markdown responses (bold, italic, headings, lists, code) without raw markers', (tester) async {

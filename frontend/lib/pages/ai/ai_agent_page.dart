@@ -36,8 +36,10 @@ class _AiAgentPageState extends State<AiAgentPage> {
   String? _lastFailedPrompt;
   AiUsageInfo? _usage;
   bool _isLoadingUsage = true;
+  bool _isComposerMenuOpen = false;
   AiAttachment? _pendingAttachment;
   final ImagePicker _imagePicker = ImagePicker();
+  final FocusNode _inputFocusNode = FocusNode();
 
   static const List<String> _starterPrompts = [
     'Rangkum laporan terbaru saya',
@@ -75,6 +77,7 @@ class _AiAgentPageState extends State<AiAgentPage> {
       _speech.stop();
     }
     _inputCtrl.dispose();
+    _inputFocusNode.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -186,66 +189,6 @@ class _AiAgentPageState extends State<AiAgentPage> {
         );
       }
     });
-  }
-
-  Future<void> _showAttachmentSheet() async {
-    if (_isThinking) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 8),
-            const Text(
-              'Lampirkan ke Asisten AI',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: Color(0xFFE8F2E8),
-                child: Icon(Icons.camera_alt_rounded, color: kPrimary),
-              ),
-              title: const Text('Ambil Foto (Kamera)'),
-              subtitle: const Text('Foto kegiatan atau dokumen lapangan'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickPhoto(ImageSource.camera);
-              },
-            ),
-            ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: Color(0xFFE8F2E8),
-                child: Icon(Icons.photo_library_rounded, color: kPrimary),
-              ),
-              title: const Text('Pilih Foto (Galeri)'),
-              subtitle: const Text('JPG, PNG, atau WEBP'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickPhoto(ImageSource.gallery);
-              },
-            ),
-            ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: Color(0xFFE8F2E8),
-                child: Icon(Icons.description_rounded, color: kPrimary),
-              ),
-              title: const Text('Pilih File / Dokumen'),
-              subtitle: const Text('TXT, CSV, JSON, MD, PDF, Word, atau Foto'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickDocumentFile();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
   }
 
   Future<void> _pickPhoto(ImageSource source) async {
@@ -412,6 +355,7 @@ class _AiAgentPageState extends State<AiAgentPage> {
     if (overrideText == null) {
       _inputCtrl.clear();
       _pendingAttachment = null;
+      _isComposerMenuOpen = false;
     }
 
     // Jika mengulang prompt yang gagal, hapus pesan error terakhir agar rapi
@@ -921,42 +865,65 @@ class _AiAgentPageState extends State<AiAgentPage> {
               textSecondary: textSecondary,
             ),
             Expanded(
-              child: _isLoadingHistory
-                  ? const Center(
-                      child: CircularProgressIndicator(color: kPrimary),
-                    )
-                  : _messages.isEmpty
-                      ? _buildEmptyState(
-                          isDark: isDark,
-                          surfaceColor: surfaceColor,
-                          borderColor: borderColor,
-                          textPrimary: textPrimary,
-                          textSecondary: textSecondary,
+              child: Stack(
+                children: [
+                  _isLoadingHistory
+                      ? const Center(
+                          child: CircularProgressIndicator(color: kPrimary),
                         )
-                      : ListView.builder(
-                          controller: _scrollCtrl,
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                          itemCount: _messages.length + (_isThinking ? 1 : 0),
-                          itemBuilder: (context, index) {
-                            if (_isThinking && index == _messages.length) {
-                              return _buildThinkingBubble(
-                                isDark: isDark,
-                                surfaceColor: surfaceColor,
-                                borderColor: borderColor,
-                                textSecondary: textSecondary,
-                              );
-                            }
-                            final msg = _messages[index];
-                            return _buildMessageBubble(
-                              msg,
+                      : _messages.isEmpty
+                          ? _buildEmptyState(
                               isDark: isDark,
                               surfaceColor: surfaceColor,
                               borderColor: borderColor,
                               textPrimary: textPrimary,
                               textSecondary: textSecondary,
-                            );
-                          },
-                        ),
+                            )
+                          : ListView.builder(
+                              controller: _scrollCtrl,
+                              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                              itemCount: _messages.length + (_isThinking ? 1 : 0),
+                              itemBuilder: (context, index) {
+                                if (_isThinking && index == _messages.length) {
+                                  return _buildThinkingBubble(
+                                    isDark: isDark,
+                                    surfaceColor: surfaceColor,
+                                    borderColor: borderColor,
+                                    textSecondary: textSecondary,
+                                  );
+                                }
+                                final msg = _messages[index];
+                                return _buildMessageBubble(
+                                  msg,
+                                  isDark: isDark,
+                                  surfaceColor: surfaceColor,
+                                  borderColor: borderColor,
+                                  textPrimary: textPrimary,
+                                  textSecondary: textSecondary,
+                                );
+                              },
+                            ),
+                  if (_isComposerMenuOpen) ...[
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: () => setState(() => _isComposerMenuOpen = false),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                    Positioned(
+                      left: 12,
+                      bottom: 8,
+                      child: _buildFloatingComposerMenu(
+                        isDark: isDark,
+                        surfaceColor: surfaceColor,
+                        borderColor: borderColor,
+                        textPrimary: textPrimary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
             _buildInputBar(
               isDark: isDark,
@@ -1461,6 +1428,137 @@ class _AiAgentPageState extends State<AiAgentPage> {
     );
   }
 
+  Widget _buildFloatingComposerMenu({
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color textPrimary,
+  }) {
+    final menuBg = isDark ? const Color(0xFF1F2722) : surfaceColor;
+
+    Widget menuItem({
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+      bool showDot = false,
+    }) {
+      return InkWell(
+        onTap: () {
+          setState(() => _isComposerMenuOpen = false);
+          onTap();
+        },
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: isDark ? Colors.white.withValues(alpha: 0.9) : kPrimary,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: textPrimary,
+                  ),
+                ),
+              ),
+              if (showDot)
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF4285F4),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    void prefillPrompt(String prefix) {
+      _inputCtrl.text = prefix;
+      _inputCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: prefix.length),
+      );
+      _inputFocusNode.requestFocus();
+    }
+
+    return Material(
+      color: Colors.transparent,
+      elevation: 10,
+      borderRadius: BorderRadius.circular(20),
+      shadowColor: Colors.black.withValues(alpha: isDark ? 0.5 : 0.18),
+      child: Container(
+        width: 248,
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+        decoration: BoxDecoration(
+          color: menuBg,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isDark ? const Color(0xFF2F3D34) : borderColor,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            menuItem(
+              icon: Icons.attach_file_rounded,
+              label: 'Upload file',
+              onTap: _pickDocumentFile,
+            ),
+            menuItem(
+              icon: Icons.photo_library_outlined,
+              label: 'Pilih foto galeri',
+              onTap: () => _pickPhoto(ImageSource.gallery),
+            ),
+            menuItem(
+              icon: Icons.camera_alt_outlined,
+              label: 'Ambil foto kamera',
+              onTap: () => _pickPhoto(ImageSource.camera),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Divider(
+                height: 1,
+                color: isDark ? Colors.white12 : borderColor,
+              ),
+            ),
+            menuItem(
+              icon: Icons.description_outlined,
+              label: 'Buat laporan',
+              showDot: true,
+              onTap: () => prefillPrompt('Buatkan laporan kegiatan '),
+            ),
+            menuItem(
+              icon: Icons.event_note_outlined,
+              label: 'Buat jadwal',
+              onTap: () => prefillPrompt('Buatkan jadwal kegiatan '),
+            ),
+            menuItem(
+              icon: Icons.groups_outlined,
+              label: 'Ringkas data KTH',
+              onTap: () => _sendMessage('Ringkas data KTH dan status legalitas saya'),
+            ),
+            menuItem(
+              icon: Icons.analytics_outlined,
+              label: 'Rangkum laporan',
+              onTap: () => _sendMessage('Rangkum laporan dan capaian monitoring saya'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildInputBar({
     required bool isDark,
     required Color surfaceColor,
@@ -1470,12 +1568,13 @@ class _AiAgentPageState extends State<AiAgentPage> {
   }) {
     final isQuotaExhausted = _usage?.isExhausted == true;
     final inputDisabled = _isThinking || isQuotaExhausted;
+    final pillColor = isDark ? const Color(0xFF1A221D) : const Color(0xFFF3F6F3);
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       decoration: BoxDecoration(
         color: surfaceColor,
-        border: Border(top: BorderSide(color: borderColor)),
+        border: Border(top: BorderSide(color: borderColor.withValues(alpha: 0.6))),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1536,7 +1635,7 @@ class _AiAgentPageState extends State<AiAgentPage> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF233329) : const Color(0xFFE8F2E8),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: kPrimary.withValues(alpha: 0.3),
                 ),
@@ -1573,102 +1672,100 @@ class _AiAgentPageState extends State<AiAgentPage> {
                 ],
               ),
             ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              SizedBox(
-                width: 44,
-                height: 48,
-                child: IconButton(
-                  onPressed: inputDisabled ? null : _showAttachmentSheet,
-                  tooltip: 'Lampirkan Foto atau File',
-                  icon: Icon(
-                    Icons.attach_file_rounded,
-                    color: isDark ? const Color(0xFF81C784) : kPrimary,
-                  ),
-                ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: pillColor,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: isDark ? const Color(0xFF2C3A31) : borderColor,
               ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: TextField(
-                  controller: _inputCtrl,
-                  enabled: !inputDisabled,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _sendMessage(),
-                  style: TextStyle(fontSize: 15, color: textPrimary),
-                  decoration: InputDecoration(
-                    hintText: isQuotaExhausted
-                        ? 'Kuota AI hari ini habis (reset 00:00 WIB)'
-                        : (_isListening
-                            ? 'Mendengarkan...'
-                            : 'Ketik atau tekan mic untuk bicara...'),
-                    hintStyle: TextStyle(fontSize: 14.5, color: textSecondary),
-                    filled: true,
-                    fillColor: isDark
-                        ? const Color(0xFF141D17)
-                        : const Color(0xFFF3F6F3),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide(color: borderColor),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide(color: borderColor),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: kPrimary, width: 1.5),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                IconButton(
+                  onPressed: inputDisabled
+                      ? null
+                      : () => setState(
+                            () => _isComposerMenuOpen = !_isComposerMenuOpen,
+                          ),
+                  tooltip: _isComposerMenuOpen
+                      ? 'Tutup Menu'
+                      : 'Upload Foto, File & Aksi Cepat',
+                  icon: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 160),
+                    child: Icon(
+                      _isComposerMenuOpen
+                          ? Icons.close_rounded
+                          : Icons.add_rounded,
+                      key: ValueKey(_isComposerMenuOpen),
+                      size: 24,
+                      color: isDark ? Colors.white.withValues(alpha: 0.9) : kPrimary,
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 48,
-                height: 48,
-                child: IconButton.filled(
+                Expanded(
+                  child: TextField(
+                    controller: _inputCtrl,
+                    focusNode: _inputFocusNode,
+                    enabled: !inputDisabled,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendMessage(),
+                    onTap: () {
+                      if (_isComposerMenuOpen) {
+                        setState(() => _isComposerMenuOpen = false);
+                      }
+                    },
+                    style: TextStyle(fontSize: 15, color: textPrimary),
+                    decoration: InputDecoration(
+                      hintText: isQuotaExhausted
+                          ? 'Kuota AI hari ini habis (reset 00:00 WIB)'
+                          : (_isListening
+                              ? 'Mendengarkan...'
+                              : 'Tanya Asisten AI...'),
+                      hintStyle: TextStyle(fontSize: 14.5, color: textSecondary),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 12,
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
                   onPressed: inputDisabled ? null : _toggleListening,
                   tooltip: _isListening ? 'Hentikan Mikrofon' : 'Bicara dengan AI',
-                  style: IconButton.styleFrom(
-                    backgroundColor: _isListening
-                        ? Colors.red.shade600
-                        : (isDark
-                            ? const Color(0xFF233329)
-                            : const Color(0xFFE8F2E8)),
-                    foregroundColor: _isListening
-                        ? Colors.white
-                        : (isDark ? const Color(0xFF81C784) : kPrimary),
-                  ),
                   icon: Icon(
-                    _isListening ? Icons.stop_rounded : Icons.mic_none_rounded,
+                    _isListening ? Icons.stop_circle_rounded : Icons.mic_none_rounded,
                     size: 22,
+                    color: _isListening
+                        ? Colors.red.shade500
+                        : (isDark ? Colors.white70 : textSecondary),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 50,
-                height: 50,
-                child: FilledButton(
-                  onPressed: inputDisabled ? null : () => _sendMessage(),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: kPrimary,
-                    foregroundColor: Colors.white,
-                    padding: EdgeInsets.zero,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(25),
+                Padding(
+                  padding: const EdgeInsets.only(right: 2, bottom: 2),
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: FilledButton(
+                      onPressed: inputDisabled ? null : () => _sendMessage(),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kPrimary,
+                        foregroundColor: Colors.white,
+                        padding: EdgeInsets.zero,
+                        shape: const CircleBorder(),
+                      ),
+                      child: const Icon(Icons.arrow_upward_rounded, size: 20),
                     ),
                   ),
-                  child: const Icon(Icons.send_rounded, size: 22),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
