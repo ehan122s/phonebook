@@ -179,7 +179,7 @@ class ReportController extends Controller
             'category_id' => 'nullable|exists:categories,id',
             'title' => 'required|string|max:255',
             'activity_date' => 'required|date',
-            'location' => 'required|string|max:255',
+            'location' => 'nullable|string|max:255',
             'latitude' => 'nullable|numeric',
             'longitude' => 'nullable|numeric',
             'description' => 'nullable|string',
@@ -247,7 +247,7 @@ class ReportController extends Controller
             'dynamic_data' => !empty($dynamicData) ? $dynamicData : null,
             'title' => $validated['title'],
             'activity_date' => $validated['activity_date'],
-            'location' => $validated['location'],
+            'location' => trim((string) ($validated['location'] ?? '')),
             'latitude' => $validated['latitude'] ?? null,
             'longitude' => $validated['longitude'] ?? null,
             'description' => $validated['description'] ?? null,
@@ -262,11 +262,12 @@ class ReportController extends Controller
         try {
             if (Schema::hasTable('app_notifications')) {
                 $statusLabel = ($report->status === 'draft') ? 'Disimpan sebagai Draft' : 'Berhasil Dikirim';
+                $locSuffix = trim((string) $report->location) !== '' ? " di {$report->location}" : '';
                 AppNotification::create([
                     'user_id' => $user->id,
                     'type' => 'laporan',
                     'title' => 'Laporan Baru: ' . $report->title,
-                    'message' => "Laporan kegiatan \"{$report->title}\" di {$report->location} ({$statusLabel}).",
+                    'message' => "Laporan kegiatan \"{$report->title}\"{$locSuffix} ({$statusLabel}).",
                     'reference_id' => 'report_' . $report->id,
                     'metadata' => [
                         'report_id' => $report->id,
@@ -347,7 +348,7 @@ class ReportController extends Controller
             'category_id' => 'sometimes|nullable|exists:categories,id',
             'title' => 'sometimes|required|string|max:255',
             'activity_date' => 'sometimes|required|date',
-            'location' => 'sometimes|required|string|max:255',
+            'location' => 'sometimes|nullable|string|max:255',
             'latitude' => 'sometimes|nullable|numeric',
             'longitude' => 'sometimes|nullable|numeric',
             'description' => 'sometimes|nullable|string',
@@ -428,6 +429,9 @@ class ReportController extends Controller
         }
 
         $updatePayload = collect($validated)->except(['photo', 'user_id'])->all();
+        if (array_key_exists('location', $updatePayload)) {
+            $updatePayload['location'] = trim((string) ($updatePayload['location'] ?? ''));
+        }
         if (array_key_exists('dynamic_data', $validated)) {
             $tplId = isset($validated['report_template_id'])
                 ? (int) $validated['report_template_id']

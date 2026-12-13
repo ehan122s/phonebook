@@ -24,6 +24,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'constants/api_constants.dart';
 import 'services/app_settings_service.dart';
+import 'services/google_auth_service.dart';
 import 'services/notification_service.dart';
 import 'pages/admin/admin_page.dart';
 import 'pages/home/home.dart';
@@ -362,6 +363,12 @@ class _SplashScreenState extends State<SplashScreen>
         !token.startsWith('google_session_') &&
         !token.startsWith('google_reg_');
     final bool isAdmin = role == 'admin';
+
+    if (!isValidToken && kIsWeb && mounted) {
+      final completedWebOAuth =
+          await GoogleAuthService.completePendingWebOAuth(context);
+      if (completedWebOAuth || !mounted) return;
+    }
 
     final Widget targetPage = isValidToken
         ? (isAdmin ? const AdminPage() : const HomePage())

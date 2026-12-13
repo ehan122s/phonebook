@@ -1308,7 +1308,7 @@ Future<void> showReportForm(
                                 _SectionContainerCard(
                                   stepNumber: '1',
                                   title: 'Informasi Utama & Geolokasi',
-                                  subtitle: 'Isi judul, tanggal pelaksanaan, dan titik lokasi GPS kegiatan.',
+                                  subtitle: 'Isi judul dan tanggal pelaksanaan. Lokasi & titik GPS bersifat opsional.',
                                   cardBg: cardBg,
                                   borderCol: borderCol,
                                   primaryGreen: primaryGreen,
@@ -1364,8 +1364,8 @@ Future<void> showReportForm(
                                       const SizedBox(height: 14),
                                       _SpaciousLabeledField(
                                         controller: lokasiCtrl,
-                                        label: 'Nama Lokasi / Wilayah Kegiatan',
-                                        hint: 'Ketuk "Ambil GPS" atau ketik nama lokasi...',
+                                        label: 'Nama Lokasi / Wilayah Kegiatan (Opsional)',
+                                        hint: 'Opsional — ketuk "Ambil GPS" atau ketik nama lokasi...',
                                         icon: Icons.location_on_outlined,
                                         suffixWidget: TextButton.icon(
                                           onPressed: isGettingLocation
@@ -2035,7 +2035,7 @@ Future<void> showReportForm(
                                   stepNumber: '3',
                                   title: 'Foto Dokumentasi & Geolokasi (Geolocator)',
                                   subtitle: requirePhoto
-                                      ? 'Ambil foto langsung dari kamera atau pilih dari galeri. Koordinat GPS & alamat otomatis direkam pada foto.'
+                                      ? 'Opsional — ambil foto dari kamera atau pilih dari galeri. Koordinat GPS & alamat otomatis direkam jika tersedia.'
                                       : 'Opsional — tambahkan foto lokasi dokumentasi kegiatan.',
                                   cardBg: cardBg,
                                   borderCol: borderCol,
@@ -3057,12 +3057,9 @@ Future<void> showReportForm(
                                                 templateFields.isNotEmpty) {
                                               syncTemplateFieldsToIsi();
                                             }
-                                            if (judulCtrl.text.trim().isEmpty ||
-                                                lokasiCtrl.text
-                                                    .trim()
-                                                    .isEmpty) {
+                                            if (judulCtrl.text.trim().isEmpty) {
                                               const msg =
-                                                  'Judul dan lokasi kegiatan wajib diisi terlebih dahulu.';
+                                                  'Judul kegiatan wajib diisi terlebih dahulu.';
                                               setModalState(() {
                                                 inlineStatusMessage = msg;
                                                 inlineStatusIsError = true;
@@ -3199,12 +3196,9 @@ Future<void> showReportForm(
                                                   MonitoringCalculator.parseNumber(
                                                     actualValueCtrl.text,
                                                   );
-                                              if (judulCtrl.text.trim().isEmpty ||
-                                                  lokasiCtrl.text
-                                                      .trim()
-                                                      .isEmpty) {
+                                              if (judulCtrl.text.trim().isEmpty) {
                                                 validationErr =
-                                                    'Judul monitoring dan lokasi wajib diisi.';
+                                                    'Judul monitoring wajib diisi.';
                                               } else if (activityNameCtrl.text
                                                       .trim()
                                                       .isEmpty ||
@@ -3272,12 +3266,9 @@ Future<void> showReportForm(
                                                 syncTemplateFieldsToIsi();
                                               }
                                               if (judulCtrl.text.trim().isEmpty ||
-                                                  lokasiCtrl.text
-                                                      .trim()
-                                                      .isEmpty ||
                                                   isiCtrl.text.trim().isEmpty) {
                                                 const msg =
-                                                    'Lengkapi judul, lokasi, dan isi laporan sebelum menyelesaikan laporan.';
+                                                    'Lengkapi judul dan isi laporan sebelum menyelesaikan laporan.';
                                                 setModalState(() {
                                                   inlineStatusMessage = msg;
                                                   inlineStatusIsError = true;
@@ -3832,8 +3823,8 @@ Future<void> showAdminTemplateEditor(
 
   String selectedIconKey = existingTemplate?['iconKey']?.toString() ?? 'groups';
   String sampleFileName = existingTemplate?['sampleFileName']?.toString() ?? '';
-  bool requirePhoto = existingTemplate?['requirePhoto'] != false;
-  bool requireLocation = existingTemplate?['requireLocation'] != false;
+  bool requirePhoto = existingTemplate?['requirePhoto'] == true;
+  bool requireLocation = existingTemplate?['requireLocation'] == true;
   bool isExtractingFile = false;
 
   int activeStepTab = 0;
@@ -6200,8 +6191,8 @@ Future<void> _handleSubmit({
   final title = judulCtrl.text.trim();
   final location = lokasiCtrl.text.trim();
 
-  if (title.isEmpty || location.isEmpty) {
-    const msg = 'Judul dan lokasi wajib diisi.';
+  if (title.isEmpty) {
+    const msg = 'Judul laporan wajib diisi.';
     onStatusFeedback?.call(msg, true);
     if (!parentContext.mounted) return;
     showTopFrontNotification(parentContext, message: msg, isError: true);

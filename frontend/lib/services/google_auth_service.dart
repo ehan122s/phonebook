@@ -26,7 +26,7 @@ class GoogleAuthService {
   /// - clientId: Diisi untuk Web dan iOS sesuai rekomendasi package google_sign_in.
   static final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: ['email', 'profile', 'openid'],
-    serverClientId: ApiConstants.googleClientIdWeb,
+    serverClientId: kIsWeb ? null : ApiConstants.googleClientIdWeb,
     clientId: kIsWeb
         ? ApiConstants.googleClientIdWeb
         : (defaultTargetPlatform == TargetPlatform.iOS
@@ -88,6 +88,29 @@ class GoogleAuthService {
   ///   tidak mengizinkan loopback ke aplikasi internal sehingga menyebabkan loading tanpa henti.
   static Future<void> signInWithGoogle(BuildContext context) async {
     Map<String, dynamic>? googleProfile;
+
+    if (kIsWeb) {
+      if (_isSupabaseReady) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('pending_web_google_oauth', true);
+        if (!context.mounted) return;
+        final completed = await signInWithSupabaseOAuth(context);
+        if (completed || !context.mounted) return;
+        await prefs.remove('pending_web_google_oauth');
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Login Google di browser tidak selesai atau dibatalkan. Silakan coba lagi atau gunakan Email & Kata Sandi.',
+              ),
+              backgroundColor: Color(0xFFC62828),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+    }
 
     if (_isDesktop) {
       if (context.mounted) {
@@ -170,7 +193,7 @@ class GoogleAuthService {
 
       final launched = await supa.Supabase.instance.client.auth.signInWithOAuth(
         supa.OAuthProvider.google,
-        redirectTo: kIsWeb ? null : ApiConstants.supabaseRedirectUrl,
+        redirectTo: kIsWeb ? Uri.base.origin : ApiConstants.supabaseRedirectUrl,
         authScreenLaunchMode: kIsWeb
             ? supa.LaunchMode.platformDefault
             : supa.LaunchMode.inAppBrowserView,
@@ -192,6 +215,25 @@ class GoogleAuthService {
       return false;
     } finally {
       await sub?.cancel();
+    }
+  }
+
+  /// Menyelesaikan sesi OAuth Google di Flutter Web setelah browser redirect kembali.
+  static Future<bool> completePendingWebOAuth(BuildContext context) async {
+    if (!kIsWeb || !_isSupabaseReady) return false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isPending = prefs.getBool('pending_web_google_oauth') ?? false;
+      final session = supa.Supabase.instance.client.auth.currentSession;
+      if (!isPending && session == null) return false;
+      await prefs.remove('pending_web_google_oauth');
+      if (session == null || session.accessToken.isEmpty || !context.mounted) {
+        return false;
+      }
+      return await _completeSupabaseSession(context, session);
+    } catch (e) {
+      debugPrint('completePendingWebOAuth error: $e');
+      return false;
     }
   }
 
