@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' as supa;
 import '../constants/api_constants.dart';
 import '../pages/admin/admin_page.dart';
 import '../pages/home/home.dart';
+import 'auth_api_client.dart';
 import 'desktop_oauth.dart';
 import 'laporan_service.dart';
 import 'notification_service.dart';
@@ -116,26 +118,8 @@ class GoogleAuthService {
       return;
     }
 
-    // Utamakan Full Supabase Auth jika id_token tersedia & Supabase sudah diinisialisasi
-    final idToken = (googleProfile['id_token'] ?? '').toString().trim();
-    if (idToken.isNotEmpty && _isSupabaseReady) {
-      try {
-        final authRes = await supa.Supabase.instance.client.auth.signInWithIdToken(
-          provider: supa.OAuthProvider.google,
-          idToken: idToken,
-        );
-        final session = authRes.session;
-        if (session != null && session.accessToken.isNotEmpty && context.mounted) {
-          final completed = await _completeSupabaseSession(context, session);
-          if (completed) return;
-        }
-      } catch (e) {
-        debugPrint('Supabase signInWithIdToken fallback ke Laravel OAuth: $e');
-      }
-    }
-
     if (!context.mounted) return;
-    // Fallback ke endpoint Laravel (/api/auth/google)
+    // Native Google ID tokens are verified by Laravel, which issues the Sanctum token.
     await _handleGoogleProfileSelected(context, googleProfile);
   }
 
@@ -224,7 +208,7 @@ class GoogleAuthService {
               'Authorization': 'Bearer $jwt',
             },
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 30));
 
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body);
@@ -372,8 +356,6 @@ class GoogleAuthService {
     );
   }
 
-
-
   /// Memeriksa status akun Google pengguna di backend melalui verifikasi kriptografis ID Token (/api/auth/google).
   static Future<void> _handleGoogleProfileSelected(
     BuildContext context,
@@ -464,27 +446,42 @@ class GoogleAuthService {
     }
 
     try {
-      final authResponse = await http
-          .post(
-            Uri.parse('$baseUrl/api/auth/google'),
-            headers: {
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode({
-              'id_token': idToken,
-            }),
-          )
-          .timeout(const Duration(seconds: 12));
+      final authResponse = await AuthApiClient.instance.postJson(
+        Uri.parse('$baseUrl/api/auth/google'),
+        body: {'id_token': idToken},
+      );
 
-      final authBody = jsonDecode(authResponse.body);
+      if (authResponse.statusCode >= 500) {
+        safelyCloseDialog();
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Server sedang mengalami gangguan saat memverifikasi Google. Silakan coba lagi.',
+              ),
+              backgroundColor: Color(0xFFC62828),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+
+      final decodedBody = jsonDecode(authResponse.body);
+      final authBody = decodedBody is Map<String, dynamic>
+          ? decodedBody
+          : <String, dynamic>{};
+      final authData = authBody['data'] is Map<String, dynamic>
+          ? authBody['data'] as Map<String, dynamic>
+          : <String, dynamic>{};
       if ((authResponse.statusCode != 200 && authResponse.statusCode != 201) ||
           authBody['success'] != true ||
-          authBody['data'] == null ||
-          (authBody['data']['token'] ?? '').toString().trim().isEmpty) {
+          (authData['token'] ?? '').toString().trim().isEmpty) {
         safelyCloseDialog();
-        final msg = (authBody is Map ? authBody['message'] : null)?.toString() ??
-            'Otentikasi Google ditolak oleh server.';
+        final msg = authResponse.statusCode >= 500
+            ? 'Server sedang mengalami gangguan saat memverifikasi Google. Silakan coba lagi.'
+            : (authBody['message']?.toString() ??
+                  'Otentikasi Google ditolak oleh server.');
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -497,17 +494,27 @@ class GoogleAuthService {
         return;
       }
 
-      final userRecord = authBody['data']['user'] as Map<String, dynamic>?;
-      final token = authBody['data']['token'].toString();
-      final userRole = (userRecord?['role'] ?? 'user').toString();
-      final resolvedUserId = (userRecord?['id'] ?? '').toString();
-      final resolvedName = (userRecord?['name'] ?? name).toString();
-      final resolvedEmail = (userRecord?['email'] ?? email).toString().trim().toLowerCase();
-      final resolvedNip = (userRecord?['nip'] ?? '').toString();
-      final resolvedJabatan = (userRecord?['jabatan'] ?? 'Penyuluh Kehutanan').toString();
-      final resolvedWilayah = (userRecord?['wilayah'] ?? 'CDK Wilayah Garut').toString();
-      final resolvedWa = (userRecord?['whatsapp_number'] ?? '').toString();
-      final resolvedAvatar = (userRecord?['avatar'] ?? avatar).toString();
+      final userRecord = authData['user'] is Map<String, dynamic>
+          ? authData['user'] as Map<String, dynamic>
+          : <String, dynamic>{};
+      final token = authData['token'].toString();
+      if (userRecord['email'] == null || userRecord['id'] == null) {
+        throw const FormatException('Google login response omitted user data');
+      }
+      final userRole = (userRecord['role'] ?? 'user').toString();
+      final resolvedUserId = (userRecord['id'] ?? '').toString();
+      final resolvedName = (userRecord['name'] ?? name).toString();
+      final resolvedEmail = (userRecord['email'] ?? email)
+          .toString()
+          .trim()
+          .toLowerCase();
+      final resolvedNip = (userRecord['nip'] ?? '').toString();
+      final resolvedJabatan = (userRecord['jabatan'] ?? 'Penyuluh Kehutanan')
+          .toString();
+      final resolvedWilayah = (userRecord['wilayah'] ?? 'CDK Wilayah Garut')
+          .toString();
+      final resolvedWa = (userRecord['whatsapp_number'] ?? '').toString();
+      final resolvedAvatar = (userRecord['avatar'] ?? avatar).toString();
 
       final prefs = await SharedPreferences.getInstance();
       await _persistSession(
@@ -546,10 +553,20 @@ class GoogleAuthService {
       debugPrint('Error in _handleGoogleProfileSelected: $e');
       safelyCloseDialog();
       if (context.mounted) {
+        final message = e is TimeoutException
+            ? 'Server terlalu lama memverifikasi akun Google. Silakan coba lagi.'
+            : e is http.ClientException &&
+                  AuthApiClient.isNetworkUnavailable(e.message)
+            ? 'Jaringan atau DNS sedang tidak tersedia. Periksa koneksi lalu coba lagi.'
+            : e is http.ClientException
+            ? 'Server tidak dapat dijangkau saat memverifikasi Google.'
+            : e is FormatException
+            ? 'Server mengirim respons yang tidak valid. Silakan coba lagi.'
+            : 'Terjadi kendala saat memverifikasi akun Google.';
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Gagal memverifikasi akun Google ke server. Periksa koneksi internet Anda.'),
-            backgroundColor: Color(0xFFC62828),
+          SnackBar(
+            content: Text(message),
+            backgroundColor: const Color(0xFFC62828),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -584,34 +601,49 @@ class GoogleAuthService {
     }
 
     try {
-      final response = await http
-          .post(
-            Uri.parse('$baseUrl/api/auth/google'),
-            headers: {
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode({
-              'id_token': idToken,
-              'nip': nip,
-              'jabatan': jabatan,
-              'wilayah': wilayah,
-              'whatsapp_number': wa,
-            }),
-          )
-          .timeout(const Duration(seconds: 12));
+      final response = await AuthApiClient.instance.postJson(
+        Uri.parse('$baseUrl/api/auth/google'),
+        body: {
+          'id_token': idToken,
+          'nip': nip,
+          'jabatan': jabatan,
+          'wilayah': wilayah,
+          'whatsapp_number': wa,
+        },
+      );
 
-      final resData = jsonDecode(response.body);
+      if (response.statusCode >= 500) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Server sedang mengalami gangguan saat memverifikasi Google.',
+              ),
+              backgroundColor: Color(0xFFC62828),
+            ),
+          );
+        }
+        return;
+      }
+
+      final decodedData = jsonDecode(response.body);
+      final resData = decodedData is Map<String, dynamic>
+          ? decodedData
+          : <String, dynamic>{};
+      final responseData = resData['data'] is Map<String, dynamic>
+          ? resData['data'] as Map<String, dynamic>
+          : <String, dynamic>{};
       if ((response.statusCode != 200 && response.statusCode != 201) ||
           resData['success'] != true ||
-          resData['data'] == null ||
-          (resData['data']['token'] ?? '').toString().trim().isEmpty) {
+          (responseData['token'] ?? '').toString().trim().isEmpty) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                (resData is Map ? resData['message'] : null)?.toString() ??
-                    'Pendaftaran Google gagal diverifikasi.',
+                response.statusCode >= 500
+                    ? 'Server sedang mengalami gangguan saat memverifikasi Google.'
+                    : (resData['message']?.toString() ??
+                          'Pendaftaran Google gagal diverifikasi.'),
               ),
               backgroundColor: const Color(0xFFC62828),
             ),
@@ -620,24 +652,29 @@ class GoogleAuthService {
         return;
       }
 
-      final token = resData['data']['token'].toString();
-      final user = resData['data']['user'] as Map<String, dynamic>?;
-      final userRole = (user?['role'] ?? 'user').toString();
-      final userId = (user?['id'] ?? '').toString();
+      final token = responseData['token'].toString();
+      final user = responseData['user'] is Map<String, dynamic>
+          ? responseData['user'] as Map<String, dynamic>
+          : <String, dynamic>{};
+      if (user['email'] == null || user['id'] == null) {
+        throw const FormatException('Google registration response omitted user data');
+      }
+      final userRole = (user['role'] ?? 'user').toString();
+      final userId = (user['id'] ?? '').toString();
 
       final prefs = await SharedPreferences.getInstance();
       await _persistSession(
         prefs: prefs,
         token: token,
         userId: userId,
-        name: (user?['name'] ?? name).toString(),
-        email: (user?['email'] ?? email).toString().trim().toLowerCase(),
+        name: (user['name'] ?? name).toString(),
+        email: (user['email'] ?? email).toString().trim().toLowerCase(),
         role: userRole,
-        nip: (user?['nip'] ?? nip).toString(),
-        jabatan: (user?['jabatan'] ?? jabatan).toString(),
-        wilayah: (user?['wilayah'] ?? wilayah).toString(),
-        whatsapp: (user?['whatsapp_number'] ?? wa).toString(),
-        avatar: (user?['avatar'] ?? avatar).toString(),
+        nip: (user['nip'] ?? nip).toString(),
+        jabatan: (user['jabatan'] ?? jabatan).toString(),
+        wilayah: (user['wilayah'] ?? wilayah).toString(),
+        whatsapp: (user['whatsapp_number'] ?? wa).toString(),
+        avatar: (user['avatar'] ?? avatar).toString(),
       );
 
       final bool isAdmin = isAdminRole(userRole);
@@ -658,11 +695,16 @@ class GoogleAuthService {
     } catch (e) {
       debugPrint('registerAndEnterDashboard /api/auth/google error: $e');
       if (context.mounted) {
+        final message = e is TimeoutException
+            ? 'Server terlalu lama memverifikasi pendaftaran Google.'
+            : e is http.ClientException &&
+                  AuthApiClient.isNetworkUnavailable(e.message)
+            ? 'Jaringan atau DNS sedang tidak tersedia. Periksa koneksi lalu coba lagi.'
+            : e is http.ClientException
+            ? 'Server tidak dapat dijangkau saat mendaftarkan akun Google.'
+            : 'Terjadi kendala saat mendaftarkan akun Google.';
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Gagal mendaftarkan akun Google ke server.'),
-            backgroundColor: Color(0xFFC62828),
-          ),
+          SnackBar(content: Text(message), backgroundColor: Color(0xFFC62828)),
         );
       }
     }

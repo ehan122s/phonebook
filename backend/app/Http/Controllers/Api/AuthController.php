@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Mail\EmailVerificationCodeMail;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -384,32 +385,44 @@ class AuthController extends Controller
         ]);
 
         $email = strtolower(trim($validated['email']));
-        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        try {
+            $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
 
-        if (!$user || !Hash::check($validated['password'], $user->password)) {
-            throw ValidationException::withMessages([
-                'email' => ['Email atau password salah.'],
+            if (!$user || !Hash::check($validated['password'], $user->password)) {
+                throw ValidationException::withMessages([
+                    'email' => ['Email atau password salah.'],
+                ]);
+            }
+
+            $statusLower = isset($user->status) ? strtolower((string) $user->status) : '';
+            if ($statusLower === 'nonaktif') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
+                ], 403);
+            }
+
+            if ($statusLower === 'menunggu verifikasi') {
+                return response()->json([
+                    'success' => false,
+                    'requires_verification' => true,
+                    'email' => $user->email,
+                    'message' => 'Email belum diverifikasi. Silakan masukkan kode verifikasi yang dikirim ke email Anda.',
+                ], 403);
+            }
+
+            $token = $user->createToken('phonebook-token')->plainTextToken;
+        } catch (QueryException $e) {
+            Log::error('Database operation failed during password login', [
+                'exception' => get_class($e),
+                'sqlstate' => $e->getCode(),
             ]);
-        }
 
-        $statusLower = isset($user->status) ? strtolower((string) $user->status) : '';
-        if ($statusLower === 'nonaktif') {
             return response()->json([
                 'success' => false,
-                'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
-            ], 403);
+                'message' => 'Layanan login sedang tidak tersedia. Silakan coba kembali.',
+            ], 503);
         }
-
-        if ($statusLower === 'menunggu verifikasi') {
-            return response()->json([
-                'success' => false,
-                'requires_verification' => true,
-                'email' => $user->email,
-                'message' => 'Email belum diverifikasi. Silakan masukkan kode verifikasi yang dikirim ke email Anda.',
-            ], 403);
-        }
-
-        $token = $user->createToken('phonebook-token')->plainTextToken;
 
         return response()->json([
             'success' => true,
@@ -440,7 +453,7 @@ class AuthController extends Controller
 
         // 1. Verifikasi tanda tangan dan keaslian ID Token langsung ke server resmi Google
         try {
-            $googleResponse = Http::timeout(8)->get('https://oauth2.googleapis.com/tokeninfo', [
+            $googleResponse = Http::connectTimeout(3)->timeout(8)->get('https://oauth2.googleapis.com/tokeninfo', [
                 'id_token' => $idToken,
             ]);
         } catch (\Throwable $e) {
@@ -459,6 +472,14 @@ class AuthController extends Controller
         }
 
         $payload = $googleResponse->json();
+        if (!is_array($payload)) {
+            Log::warning('Google tokeninfo returned an invalid response');
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Layanan verifikasi Google sedang tidak tersedia. Silakan coba kembali.',
+            ], 503);
+        }
 
         // 2. Verifikasi Issuer (harus accounts.google.com atau https://accounts.google.com)
         $issuer = $payload['iss'] ?? '';
@@ -493,7 +514,7 @@ class AuthController extends Controller
 
         // 4. Verifikasi Masa Berlaku (exp)
         $exp = isset($payload['exp']) ? (int) $payload['exp'] : 0;
-        if ($exp < time()) {
+        if ($exp <= time()) {
             return response()->json([
                 'success' => false,
                 'message' => 'Sesi token Google telah kedaluwarsa.',
@@ -515,18 +536,40 @@ class AuthController extends Controller
         $googleId = (string) ($payload['sub'] ?? '');
         $avatar = $payload['picture'] ?? null;
 
-        if (empty($email)) {
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $googleId === '') {
             return response()->json([
                 'success' => false,
-                'message' => 'Data email tidak ditemukan dalam klaim token Google.',
+                'message' => 'Klaim identitas akun Google tidak valid.',
             ], 422);
         }
 
-        // 7. Evaluasi hak akses dan status pengguna di database Phonebook
-        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        try {
+            // 7. Evaluasi hak akses dan status pengguna di database Phonebook
+            $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+            $isNewUser = false;
 
-        if ($user) {
-            // Cek status akun
+            if (!$user) {
+                $userData = [
+                    'name' => $name,
+                    'email' => $email,
+                    'password' => Hash::make(Str::random(32)),
+                    'role' => 'user',
+                    'status' => 'Aktif',
+                    'email_verified_at' => now(),
+                    'google_id' => $googleId,
+                    'avatar' => $avatar,
+                    'nip' => $validated['nip'] ?? '',
+                    'jabatan' => $validated['jabatan'] ?? 'Penyuluh Kehutanan',
+                    'wilayah' => $validated['wilayah'] ?? 'CDK Wilayah Garut',
+                    'whatsapp_number' => $validated['whatsapp_number'] ?? '',
+                ];
+                $user = User::firstOrCreate(['email' => $email], $userData);
+                $isNewUser = $user->wasRecentlyCreated;
+                if ($isNewUser) {
+                    $user->forceFill(['email_verified_at' => now()])->save();
+                }
+            }
+
             if (isset($user->status) && strtolower($user->status) === 'nonaktif') {
                 return response()->json([
                     'success' => false,
@@ -560,45 +603,29 @@ class AuthController extends Controller
             }
 
             $token = $user->createToken('phonebook-google-token')->plainTextToken;
+        } catch (QueryException $e) {
+            Log::error('Database operation failed during Google authentication', [
+                'exception' => get_class($e),
+                'sqlstate' => $e->getCode(),
+            ]);
 
             return response()->json([
-                'success' => true,
-                'is_registered' => true,
-                'message' => 'Login Google berhasil.',
-                'data' => [
-                    'user' => $user,
-                    'token' => $token,
-                ],
-            ]);
+                'success' => false,
+                'message' => 'Layanan login sedang tidak tersedia. Silakan coba kembali.',
+            ], 503);
         }
-
-        // 8. Registrasi otomatis untuk pengguna baru yang memiliki email Google terverifikasi (selalu role 'user')
-        $userData = [
-            'name' => $name,
-            'email' => $email,
-            'password' => Hash::make(Str::random(32)),
-            'role' => 'user',
-            'status' => 'Aktif',
-            'google_id' => $googleId,
-            'avatar' => $avatar,
-            'nip' => $validated['nip'] ?? '',
-            'jabatan' => $validated['jabatan'] ?? 'Penyuluh Kehutanan',
-            'wilayah' => $validated['wilayah'] ?? 'CDK Wilayah Garut',
-            'whatsapp_number' => $validated['whatsapp_number'] ?? '',
-        ];
-
-        $user = User::create($userData);
-        $token = $user->createToken('phonebook-google-token')->plainTextToken;
 
         return response()->json([
             'success' => true,
             'is_registered' => true,
-            'message' => 'Pendaftaran akun Google berhasil dan telah diverifikasi.',
+            'message' => $isNewUser
+                ? 'Pendaftaran akun Google berhasil dan telah diverifikasi.'
+                : 'Login Google berhasil.',
             'data' => [
                 'user' => $user,
                 'token' => $token,
             ],
-        ], 201);
+        ], $isNewUser ? 201 : 200);
     }
 
     public function logout(Request $request)
