@@ -415,7 +415,6 @@ Future<void> showReportForm(
       (template['description'] ??
               'Lengkapi bagian-bagian laporan sesuai kegiatan di lapangan.')
           .toString();
-  final bool requirePhoto = template['requirePhoto'] != false;
 
   final now = DateTime.now();
   final initialDateIso =
@@ -657,6 +656,14 @@ Future<void> showReportForm(
 
   String? pickedPhotoFilename;
   Uint8List? pickedPhotoBytes;
+  Uint8List? rawPickedPhotoBytes;
+  String? rawPickedPhotoOriginalName;
+  bool usePhotoGeolocation = false;
+  bool isGettingPhotoGeo = false;
+  String? photoGeoLat;
+  String? photoGeoLng;
+  String photoGeoAddress = '';
+  String? photoGeoError;
   Uint8List? pickedDocBytes;
   String? pickedDocName;
   String? existingPhotoUrl;
@@ -925,8 +932,112 @@ Future<void> showReportForm(
             }
           }
 
-          /// Mengambil foto langsung dari Kamera atau Galeri, otomatis mengambil koordinat
-          /// GPS perangkat ketika foto diambil, serta membubuhkan informasi lokasi pada foto.
+          /// Mengaktifkan atau menonaktifkan geolokasi khusus untuk lampiran foto
+          /// secara opsional tanpa mengubah lokasi kegiatan utama.
+          Future<void> applyPhotoGeolocation(bool enable) async {
+            if (!enable) {
+              setModalState(() {
+                usePhotoGeolocation = false;
+                isGettingPhotoGeo = false;
+                photoGeoLat = null;
+                photoGeoLng = null;
+                photoGeoAddress = '';
+                photoGeoError = null;
+              });
+              if (rawPickedPhotoBytes != null) {
+                final cleanCompressed =
+                    await ImageCompressionService.compressReportPhoto(
+                      rawPickedPhotoBytes!,
+                    );
+                if (!sheetContext.mounted) return;
+                setModalState(() {
+                  pickedPhotoBytes = cleanCompressed.bytes;
+                  pickedPhotoFilename =
+                      ImageCompressionService.filenameForResult(
+                        rawPickedPhotoOriginalName ??
+                            pickedPhotoFilename ??
+                            'foto_laporan.jpg',
+                        isJpeg: cleanCompressed.isJpeg,
+                      );
+                });
+              }
+              return;
+            }
+
+            setModalState(() {
+              usePhotoGeolocation = true;
+              isGettingPhotoGeo = true;
+              photoGeoError = null;
+            });
+
+            UserLocationData? gpsData;
+            try {
+              gpsData = await LocationService.instance.refreshLocation();
+            } catch (_) {
+              gpsData = null;
+            }
+
+            if (!sheetContext.mounted) return;
+
+            if (gpsData == null) {
+              final err =
+                  LocationService.instance.errorMessage ??
+                  'Lokasi GPS tidak tersedia. Foto tetap dapat disimpan tanpa geolokasi.';
+              setModalState(() {
+                isGettingPhotoGeo = false;
+                photoGeoLat = null;
+                photoGeoLng = null;
+                photoGeoAddress = '';
+                photoGeoError = err;
+              });
+              return;
+            }
+
+            final latStr = gpsData.latitude.toStringAsFixed(6);
+            final lngStr = gpsData.longitude.toStringAsFixed(6);
+            final addr = gpsData.fullAddress;
+
+            Uint8List? updatedBytes;
+            String? updatedName;
+            if (rawPickedPhotoBytes != null) {
+              final stamped = LocationService.stampPhotoWithGeolocation(
+                rawPickedPhotoBytes!,
+                latitude: gpsData.latitude,
+                longitude: gpsData.longitude,
+                locationName: lokasiCtrl.text.trim().isNotEmpty
+                    ? lokasiCtrl.text.trim()
+                    : gpsData.shortLocationName,
+                address: addr.isNotEmpty ? addr : null,
+              );
+              final compressed =
+                  await ImageCompressionService.compressReportPhoto(stamped);
+              updatedBytes = compressed.bytes;
+              updatedName = ImageCompressionService.filenameForResult(
+                rawPickedPhotoOriginalName ??
+                    pickedPhotoFilename ??
+                    'foto_laporan.jpg',
+                isJpeg: compressed.isJpeg,
+              );
+            }
+
+            if (!sheetContext.mounted) return;
+            setModalState(() {
+              isGettingPhotoGeo = false;
+              photoGeoLat = latStr;
+              photoGeoLng = lngStr;
+              photoGeoAddress = addr;
+              photoGeoError = null;
+              if (updatedBytes != null) {
+                pickedPhotoBytes = updatedBytes;
+              }
+              if (updatedName != null) {
+                pickedPhotoFilename = updatedName;
+              }
+            });
+          }
+
+          /// Mengambil foto langsung dari Kamera atau Galeri.
+          /// Geolokasi hanya diambil apabila pengguna mengaktifkan pilihan lokasi GPS.
           Future<void> captureOrPickPhotoWithGeolocation({
             ImageSource? explicitSource,
           }) async {
@@ -949,7 +1060,7 @@ Future<void> showReportForm(
                       const _DragHandle(),
                       const SizedBox(height: 18),
                       Text(
-                        'Ambil Foto Lokasi (Geolocator)',
+                        'Tambah Foto Lampiran',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -958,7 +1069,7 @@ Future<void> showReportForm(
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Foto akan otomatis dilengkapi koordinat GPS (Latitude & Longitude) serta alamat lokasi saat diambil.',
+                        'Pilih foto dokumentasi dari kamera atau galeri perangkat Anda.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: textSecondary, fontSize: 13),
                       ),
@@ -981,14 +1092,14 @@ Future<void> showReportForm(
                           ),
                         ),
                         title: Text(
-                          'Ambil Foto Kamera + GPS Lokasi',
+                          'Ambil Foto dari Kamera',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: textPrimary,
                           ),
                         ),
                         subtitle: Text(
-                          'Ambil foto langsung di lapangan & rekam titik GPS otomatis',
+                          'Ambil foto dokumentasi langsung di lapangan',
                           style: TextStyle(color: textSecondary, fontSize: 12),
                         ),
                         onTap: () =>
@@ -1011,14 +1122,14 @@ Future<void> showReportForm(
                           ),
                         ),
                         title: Text(
-                          'Pilih Foto dari Galeri Perangkat',
+                          'Pilih Foto dari Galeri',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: textPrimary,
                           ),
                         ),
                         subtitle: Text(
-                          'Pilih foto dokumentasi dari galeri & sertakan titik lokasi saat ini',
+                          'Pilih foto dokumentasi yang tersimpan di galeri',
                           style: TextStyle(color: textSecondary, fontSize: 12),
                         ),
                         onTap: () =>
@@ -1070,45 +1181,11 @@ Future<void> showReportForm(
               setModalState(() => isProcessingPhoto = true);
 
               final rawBytes = await picked.readAsBytes();
+              rawPickedPhotoBytes = rawBytes;
+              rawPickedPhotoOriginalName = selectedPhoto.name;
 
-              // Ambil koordinat GPS nyata saat foto diambil
-              UserLocationData? gpsData = await fetchRealGpsLocation(
-                showSnackBar: false,
-              );
-              gpsData ??= LocationService.instance.currentLocation;
-
-              final double? lat =
-                  gpsData?.latitude ?? double.tryParse(latCtrl.text.trim());
-              final double? lng =
-                  gpsData?.longitude ?? double.tryParse(lngCtrl.text.trim());
-
-              if (lat != null && lng != null && gpsData == null) {
-                final rev = await LocationService.instance.reverseGeocode(
-                  lat,
-                  lng,
-                );
-                reverseGeocodedAddress = rev.fullAddress;
-                if (lokasiCtrl.text.trim().isEmpty) {
-                  lokasiCtrl.text = rev.shortName;
-                }
-              }
-
-              // Bubuhkan stamp geolokasi (koordinat, lokasi, alamat, waktu WIB) pada foto
-              final stampedBytes = LocationService.stampPhotoWithGeolocation(
-                rawBytes,
-                latitude: lat,
-                longitude: lng,
-                locationName: lokasiCtrl.text.trim().isNotEmpty
-                    ? lokasiCtrl.text.trim()
-                    : gpsData?.shortLocationName,
-                address: reverseGeocodedAddress.isNotEmpty
-                    ? reverseGeocodedAddress
-                    : gpsData?.fullAddress,
-              );
               final compressedPhoto =
-                  await ImageCompressionService.compressReportPhoto(
-                    stampedBytes,
-                  );
+                  await ImageCompressionService.compressReportPhoto(rawBytes);
               final photoFilename =
                   ImageCompressionService.filenameForResult(
                     selectedPhoto.name,
@@ -1126,21 +1203,37 @@ Future<void> showReportForm(
                     'Silakan simpan atau selesaikan laporan di bawah.';
                 inlineStatusIsError = false;
               });
+
+              if (usePhotoGeolocation) {
+                await applyPhotoGeolocation(true);
+              } else {
+                photoGeoLat = null;
+                photoGeoLng = null;
+                photoGeoAddress = '';
+                photoGeoError = null;
+              }
+
+              if (!sheetContext.mounted) return;
               scrollFormToBottom();
+
+              final hasPhotoCoords =
+                  usePhotoGeolocation &&
+                  photoGeoLat != null &&
+                  photoGeoLng != null;
 
               ScaffoldMessenger.of(sheetContext).showSnackBar(
                 SnackBar(
                   backgroundColor: const Color(0xFF245C3A),
                   content: Text(
-                    lat != null && lng != null
-                        ? 'Foto dokumentasi beserta titik geolokasi (${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}) berhasil dilampirkan!'
-                        : 'Foto berhasil dilampirkan. Aktifkan GPS bila ingin menyertakan koordinat otomatis.',
+                    hasPhotoCoords
+                        ? 'Foto dokumentasi beserta titik geolokasi ($photoGeoLat, $photoGeoLng) berhasil dilampirkan!'
+                        : 'Foto dokumentasi berhasil dilampirkan.',
                   ),
                 ),
               );
               showTopFrontNotification(
                 sheetContext,
-                message: lat != null && lng != null
+                message: hasPhotoCoords
                     ? 'Foto dokumentasi dan koordinat berhasil dilampirkan.'
                     : 'Foto dokumentasi berhasil dilampirkan.',
               );
@@ -2030,13 +2123,11 @@ Future<void> showReportForm(
 
                                 const SizedBox(height: 16),
 
-                                // KARTU SEKSI 3: LAMPIRAN FOTO LOKASI & GEOTAGGING
+                                // KARTU SEKSI 3: LAMPIRAN FOTO (GEOLOKASI OPSIONAL)
                                 _SectionContainerCard(
                                   stepNumber: '3',
-                                  title: 'Foto Dokumentasi & Geolokasi (Geolocator)',
-                                  subtitle: requirePhoto
-                                      ? 'Opsional — ambil foto dari kamera atau pilih dari galeri. Koordinat GPS & alamat otomatis direkam jika tersedia.'
-                                      : 'Opsional — tambahkan foto lokasi dokumentasi kegiatan.',
+                                  title: 'Lampiran Foto',
+                                  subtitle: 'Opsional — tambahkan foto dokumentasi kegiatan.',
                                   cardBg: cardBg,
                                   borderCol: borderCol,
                                   primaryGreen: primaryGreen,
@@ -2111,80 +2202,150 @@ Future<void> showReportForm(
                                                   fit: BoxFit.cover,
                                                 ),
                                               ),
-                                              // Informasi Geolokasi yang terhubung dengan foto
-                                              Container(
-                                                width: double.infinity,
-                                                padding:
-                                                    const EdgeInsets.fromLTRB(
-                                                      14,
-                                                      10,
-                                                      14,
-                                                      6,
-                                                    ),
-                                                color: isDark
-                                                    ? const Color(0xFF1E2D23)
-                                                    : const Color(0xFFE8F5E9),
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Row(
-                                                      children: [
-                                                        Icon(
-                                                          Icons
-                                                              .gps_fixed_rounded,
-                                                          size: 15,
-                                                          color: primaryGreen,
-                                                        ),
-                                                        const SizedBox(
-                                                          width: 6,
-                                                        ),
-                                                        Expanded(
-                                                          child: Text(
-                                                            (latCtrl
-                                                                        .text
-                                                                        .isNotEmpty &&
-                                                                    lngCtrl
-                                                                        .text
-                                                                        .isNotEmpty)
-                                                                ? 'Koordinat Foto: ${latCtrl.text}, ${lngCtrl.text}'
-                                                                : 'Koordinat GPS belum tersedia pada foto ini',
-                                                            style: TextStyle(
-                                                              fontSize: 12,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w700,
-                                                              color:
-                                                                  primaryGreen,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                    if (reverseGeocodedAddress
-                                                            .isNotEmpty ||
-                                                        lokasiCtrl.text
-                                                            .trim()
-                                                            .isNotEmpty) ...[
-                                                      const SizedBox(height: 3),
-                                                      Text(
-                                                        reverseGeocodedAddress
-                                                                .isNotEmpty
-                                                            ? reverseGeocodedAddress
-                                                            : lokasiCtrl.text
-                                                                  .trim(),
-                                                        maxLines: 2,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: 11.5,
-                                                          color: textPrimary,
-                                                        ),
+                                              // Pilihan opsional lokasi GPS khusus foto
+                                              if (usePhotoGeolocation)
+                                                Container(
+                                                  width: double.infinity,
+                                                  padding:
+                                                      const EdgeInsets.fromLTRB(
+                                                        14,
+                                                        10,
+                                                        14,
+                                                        8,
                                                       ),
-                                                    ],
-                                                  ],
+                                                  color: isDark
+                                                      ? const Color(0xFF1E2D23)
+                                                      : const Color(0xFFE8F5E9),
+                                                  child: isGettingPhotoGeo
+                                                      ? Row(
+                                                          children: [
+                                                            SizedBox(
+                                                              width: 14,
+                                                              height: 14,
+                                                              child:
+                                                                  CircularProgressIndicator(
+                                                                    strokeWidth:
+                                                                        2,
+                                                                    color:
+                                                                        primaryGreen,
+                                                                  ),
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 8,
+                                                            ),
+                                                            Expanded(
+                                                              child: Text(
+                                                                'Mengambil koordinat GPS foto...',
+                                                                style: TextStyle(
+                                                                  fontSize: 12,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                  color:
+                                                                      primaryGreen,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        )
+                                                      : (photoGeoLat != null &&
+                                                            photoGeoLng != null)
+                                                      ? Column(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .start,
+                                                          children: [
+                                                            Row(
+                                                              children: [
+                                                                Icon(
+                                                                  Icons
+                                                                      .gps_fixed_rounded,
+                                                                  size: 15,
+                                                                  color:
+                                                                      primaryGreen,
+                                                                ),
+                                                                const SizedBox(
+                                                                  width: 6,
+                                                                ),
+                                                                Expanded(
+                                                                  child: Text(
+                                                                    'Koordinat Foto: $photoGeoLat, $photoGeoLng',
+                                                                    style: TextStyle(
+                                                                      fontSize:
+                                                                          12,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w700,
+                                                                      color:
+                                                                          primaryGreen,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                            if (photoGeoAddress
+                                                                .isNotEmpty) ...[
+                                                              const SizedBox(
+                                                                height: 3,
+                                                              ),
+                                                              Text(
+                                                                photoGeoAddress,
+                                                                maxLines: 2,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style: TextStyle(
+                                                                  fontSize:
+                                                                      11.5,
+                                                                  color:
+                                                                      textPrimary,
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ],
+                                                        )
+                                                      : Row(
+                                                          children: [
+                                                            Icon(
+                                                              Icons
+                                                                  .info_outline_rounded,
+                                                              size: 16,
+                                                              color: Colors
+                                                                  .orange
+                                                                  .shade700,
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 6,
+                                                            ),
+                                                            Expanded(
+                                                              child: Text(
+                                                                photoGeoError ??
+                                                                    'Lokasi GPS tidak tersedia. Foto tetap dapat disimpan tanpa geolokasi.',
+                                                                style: TextStyle(
+                                                                  fontSize:
+                                                                      11.5,
+                                                                  color:
+                                                                      textPrimary,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            TextButton(
+                                                              onPressed: () =>
+                                                                  applyPhotoGeolocation(
+                                                                    true,
+                                                                  ),
+                                                              child: const Text(
+                                                                'Coba Lagi',
+                                                                style:
+                                                                    TextStyle(
+                                                                      fontSize:
+                                                                          11.5,
+                                                                    ),
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
                                                 ),
-                                              ),
                                               Padding(
                                                 padding:
                                                     const EdgeInsets.symmetric(
@@ -2196,7 +2357,7 @@ Future<void> showReportForm(
                                                     Expanded(
                                                       child: Text(
                                                         pickedPhotoFilename ??
-                                                            'Foto_Lokasi_Kegiatan.jpg',
+                                                            'Foto_Dokumentasi.jpg',
                                                         maxLines: 1,
                                                         overflow: TextOverflow
                                                             .ellipsis,
@@ -2231,6 +2392,14 @@ Future<void> showReportForm(
                                                               null;
                                                           pickedPhotoFilename =
                                                               null;
+                                                          rawPickedPhotoBytes =
+                                                              null;
+                                                          rawPickedPhotoOriginalName =
+                                                              null;
+                                                          photoGeoLat = null;
+                                                          photoGeoLng = null;
+                                                          photoGeoAddress = '';
+                                                          photoGeoError = null;
                                                         });
                                                       },
                                                       icon: const Icon(
@@ -2369,7 +2538,7 @@ Future<void> showReportForm(
                                                       size: 17,
                                                     ),
                                                     label: const Text(
-                                                      'Kamera + GPS',
+                                                      'Kamera',
                                                       style: TextStyle(
                                                         fontSize: 12.5,
                                                         fontWeight:
@@ -2440,6 +2609,55 @@ Future<void> showReportForm(
                                             ),
                                           ],
                                         ),
+
+                                      const SizedBox(height: 12),
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          color: isDark
+                                              ? const Color(0xFF18221B)
+                                              : LaporanColors.fieldFill,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                          border: Border.all(color: borderCol),
+                                        ),
+                                        child: SwitchListTile.adaptive(
+                                          dense: true,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 12,
+                                                vertical: 2,
+                                              ),
+                                          activeThumbColor: primaryGreen,
+                                          secondary: Icon(
+                                            Icons.location_on_outlined,
+                                            color: usePhotoGeolocation
+                                                ? primaryGreen
+                                                : textSecondary,
+                                            size: 20,
+                                          ),
+                                          title: Text(
+                                            'Tambahkan Lokasi GPS (Opsional)',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: textPrimary,
+                                            ),
+                                          ),
+                                          subtitle: Text(
+                                            'Sertakan koordinat GPS & alamat pada foto jika diperlukan',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: textSecondary,
+                                            ),
+                                          ),
+                                          value: usePhotoGeolocation,
+                                          onChanged: isGettingPhotoGeo
+                                              ? null
+                                              : (val) =>
+                                                    applyPhotoGeolocation(val),
+                                        ),
+                                      ),
 
                                       // Lampiran Dokumen Pendukung (Opsional - Supabase Storage)
                                       const SizedBox(height: 16),
@@ -3111,6 +3329,24 @@ Future<void> showReportForm(
                                                     pickedPhotoFilename,
                                                 existingPhotoUrl:
                                                     existingPhotoUrl,
+                                                photoLatitude:
+                                                    usePhotoGeolocation
+                                                    ? double.tryParse(
+                                                        photoGeoLat ?? '',
+                                                      )
+                                                    : null,
+                                                photoLongitude:
+                                                    usePhotoGeolocation
+                                                    ? double.tryParse(
+                                                        photoGeoLng ?? '',
+                                                      )
+                                                    : null,
+                                                photoAddress:
+                                                    usePhotoGeolocation &&
+                                                        photoGeoAddress
+                                                            .isNotEmpty
+                                                    ? photoGeoAddress
+                                                    : null,
                                                 documentBytes: pickedDocBytes,
                                                 documentFilename: pickedDocName,
                                                 onProgress: (prog, label) {
@@ -3318,6 +3554,22 @@ Future<void> showReportForm(
                                                   pickedPhotoFilename,
                                               existingPhotoUrl:
                                                   existingPhotoUrl,
+                                              photoLatitude: usePhotoGeolocation
+                                                  ? double.tryParse(
+                                                      photoGeoLat ?? '',
+                                                    )
+                                                  : null,
+                                              photoLongitude:
+                                                  usePhotoGeolocation
+                                                  ? double.tryParse(
+                                                      photoGeoLng ?? '',
+                                                    )
+                                                  : null,
+                                              photoAddress:
+                                                  usePhotoGeolocation &&
+                                                      photoGeoAddress.isNotEmpty
+                                                  ? photoGeoAddress
+                                                  : null,
                                               documentBytes: pickedDocBytes,
                                               documentFilename: pickedDocName,
                                               onProgress: (prog, label) {
@@ -5704,14 +5956,16 @@ void showReportDetail(
                     ),
                   ),
                   const SizedBox(height: 14),
-                  _DetailRow(
-                    icon: Icons.explore_outlined,
-                    title: 'Koordinat',
-                    value: coordinates,
-                  ),
-                  const SizedBox(height: 16),
+                  if (latitude.isNotEmpty || longitude.isNotEmpty) ...[
+                    _DetailRow(
+                      icon: Icons.explore_outlined,
+                      title: 'Koordinat',
+                      value: coordinates,
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   Text(
-                    'Lampiran Foto & Geolokasi Dokumentasi',
+                    'Lampiran Foto Dokumentasi',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
@@ -6003,9 +6257,7 @@ Widget _buildReportPhotoSection(
   final String activePhotoUrl = photoUrl;
   final String lat = (laporan['latitude'] ?? '').toString().trim();
   final String lng = (laporan['longitude'] ?? '').toString().trim();
-  final String loc = (laporan['alamatGeolokasi'] ?? laporan['lokasi'] ?? '')
-      .toString()
-      .trim();
+  final String photoAddr = (laporan['alamatGeolokasi'] ?? '').toString().trim();
 
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -6086,7 +6338,7 @@ Widget _buildReportPhotoSection(
           ],
         ),
       ),
-      if (lat.isNotEmpty || lng.isNotEmpty || loc.isNotEmpty) ...[
+      if (lat.isNotEmpty || lng.isNotEmpty) ...[
         const SizedBox(height: 8),
         Container(
           width: double.infinity,
@@ -6115,7 +6367,7 @@ Widget _buildReportPhotoSection(
                     child: Text(
                       (lat.isNotEmpty && lng.isNotEmpty)
                           ? 'Koordinat Foto: $lat, $lng'
-                          : 'Lokasi Foto: $loc',
+                          : (lat.isNotEmpty ? 'Lat: $lat' : 'Lng: $lng'),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -6127,10 +6379,10 @@ Widget _buildReportPhotoSection(
                   ),
                 ],
               ),
-              if (loc.isNotEmpty) ...[
+              if (photoAddr.isNotEmpty) ...[
                 const SizedBox(height: 3),
                 Text(
-                  loc,
+                  photoAddr,
                   style: TextStyle(
                     fontSize: 11.5,
                     color: isDark ? Colors.white70 : const Color(0xFF37473B),
@@ -6167,6 +6419,9 @@ Future<void> _handleSubmit({
   Uint8List? photoBytes,
   String? photoFilename,
   String? existingPhotoUrl,
+  double? photoLatitude,
+  double? photoLongitude,
+  String? photoAddress,
   Uint8List? documentBytes,
   String? documentFilename,
   Map<String, dynamic>? monitoringData,
@@ -6415,9 +6670,9 @@ Future<void> _handleSubmit({
             filename:
                 photoFilename ??
                 'bukti_laporan_${DateTime.now().millisecondsSinceEpoch}.jpg',
-            latitude: double.tryParse(latCtrl.text.trim()),
-            longitude: double.tryParse(lngCtrl.text.trim()),
-            address: addressGeolokasi ?? location,
+            latitude: photoLatitude ?? double.tryParse(latCtrl.text.trim()),
+            longitude: photoLongitude ?? double.tryParse(lngCtrl.text.trim()),
+            address: photoAddress,
             onProgress: (p) {
               onProgress?.call(
                 0.3 + (p * 0.4),
