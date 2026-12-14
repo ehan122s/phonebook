@@ -68,9 +68,13 @@ class ReportPhotoController extends Controller
             ], 502);
         }
 
+        $hasCoords = ($validated['latitude'] ?? null) !== null && ($validated['longitude'] ?? null) !== null;
+
         return response()->json([
             'success' => true,
-            'message' => 'Foto laporan dan titik geolokasi berhasil diupload',
+            'message' => $hasCoords
+                ? 'Foto laporan dan titik geolokasi berhasil diupload'
+                : 'Foto laporan berhasil diupload',
             'data' => $reportPhoto,
         ], 201);
     }
