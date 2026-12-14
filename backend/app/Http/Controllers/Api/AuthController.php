@@ -394,8 +394,8 @@ class AuthController extends Controller
                 ]);
             }
 
-            $statusLower = isset($user->status) ? strtolower((string) $user->status) : '';
-            if ($statusLower === 'nonaktif') {
+            $statusLower = isset($user->status) ? strtolower(trim((string) $user->status)) : '';
+            if (in_array($statusLower, ['nonaktif', 'inactive'], true)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
@@ -570,7 +570,10 @@ class AuthController extends Controller
                 }
             }
 
-            if (isset($user->status) && strtolower($user->status) === 'nonaktif') {
+        if ($user) {
+            // Cek status akun
+            $googleStatusLower = isset($user->status) ? strtolower(trim((string) $user->status)) : '';
+            if (in_array($googleStatusLower, ['nonaktif', 'inactive'], true)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Akun Anda berstatus Nonaktif. Silakan hubungi Administrator CDK V.',
@@ -603,6 +606,7 @@ class AuthController extends Controller
             }
 
             $token = $user->createToken('phonebook-google-token')->plainTextToken;
+        }
         } catch (QueryException $e) {
             Log::error('Database operation failed during Google authentication', [
                 'exception' => get_class($e),
@@ -635,6 +639,7 @@ class AuthController extends Controller
         if ($token && method_exists($token, 'delete')) {
             $token->delete();
         }
+        \App\Http\Middleware\SupabaseOrSanctumAuth::forgetCachedToken($request->bearerToken());
 
         return response()->json([
             'success' => true,

@@ -8,6 +8,37 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/api_constants.dart';
 
 import '../services/token_storage_service.dart';
+/// Lampiran foto atau dokumen yang dikirim pengguna ke AI Agent.
+class AiAttachment {
+  final String type; // 'image' | 'document'
+  final String name;
+  final String mimeType;
+  final String? imageBase64;
+  final String? textContent;
+  final int sizeBytes;
+
+  const AiAttachment({
+    required this.type,
+    required this.name,
+    required this.mimeType,
+    this.imageBase64,
+    this.textContent,
+    this.sizeBytes = 0,
+  });
+
+  bool get isImage => type == 'image';
+
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'name': name,
+    'mime_type': mimeType,
+    if (imageBase64 != null && imageBase64!.isNotEmpty)
+      'image_base64': imageBase64,
+    if (textContent != null && textContent!.isNotEmpty)
+      'text_content': textContent,
+  };
+}
+
 /// Model satu pesan percakapan pada fitur AI Agent Phonebook.
 class AiChatMessage {
   final String id;
@@ -16,6 +47,8 @@ class AiChatMessage {
   final DateTime createdAt;
   final bool isError;
   final List<String> usedTools;
+  final String? attachmentName;
+  final String? attachmentType;
 
   const AiChatMessage({
     required this.id,
@@ -24,6 +57,8 @@ class AiChatMessage {
     required this.createdAt,
     this.isError = false,
     this.usedTools = const [],
+    this.attachmentName,
+    this.attachmentType,
   });
 
   bool get isUser => role == 'user';
@@ -35,6 +70,8 @@ class AiChatMessage {
     'created_at': createdAt.toIso8601String(),
     'is_error': isError,
     'used_tools': usedTools,
+    if (attachmentName != null) 'attachment_name': attachmentName,
+    if (attachmentType != null) 'attachment_type': attachmentType,
   };
 
   factory AiChatMessage.fromJson(Map<String, dynamic> json) {
@@ -48,6 +85,8 @@ class AiChatMessage {
       usedTools: (json['used_tools'] is List)
           ? (json['used_tools'] as List).map((e) => e.toString()).toList()
           : const [],
+      attachmentName: json['attachment_name']?.toString(),
+      attachmentType: json['attachment_type']?.toString(),
     );
   }
 }
@@ -185,6 +224,7 @@ class AiAgentService {
   Future<AiAgentReply> sendMessage({
     required String message,
     required List<AiChatMessage> history,
+    AiAttachment? attachment,
   }) async {
     final token = await TokenStorageService.getToken();
 
@@ -214,6 +254,7 @@ class AiAgentService {
       'history': boundedContext
           .map((m) => {'role': m.role, 'content': m.content})
           .toList(),
+      if (attachment != null) 'attachment': attachment.toJson(),
     };
 
     try {

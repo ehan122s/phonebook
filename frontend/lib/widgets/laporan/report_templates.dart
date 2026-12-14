@@ -416,8 +416,8 @@ class ReportTemplateManager {
       'iconKey': (raw['iconKey'] ?? raw['icon_key'] ?? 'description').toString(),
       'description': (raw['description'] ?? 'Template laporan kegiatan lapangan penyuluh kehutanan.').toString(),
       'defaultTitle': (raw['defaultTitle'] ?? raw['default_title'] ?? '').toString(),
-      'requirePhoto': raw['requirePhoto'] ?? raw['require_photo'] ?? true,
-      'requireLocation': raw['requireLocation'] ?? raw['require_location'] ?? true,
+      'requirePhoto': raw['requirePhoto'] ?? raw['require_photo'] ?? false,
+      'requireLocation': raw['requireLocation'] ?? raw['require_location'] ?? false,
       'isActive': raw['isActive'] ?? raw['is_active'] ?? true,
       'is_active': raw['is_active'] ?? raw['isActive'] ?? true,
       'reportsCount': int.tryParse((raw['reports_count'] ?? raw['reportsCount'] ?? 0).toString()) ?? 0,
@@ -1351,14 +1351,28 @@ class ReportDocumentExporter {
         } catch (_) {}
       }
 
-      // 4. Unduh dari Server dengan timeout ketat (5s) agar proses download tidak stuck
+      // 4. Unduh dari Server (kirim Bearer token hanya untuk host API internal)
       final finalUrl = normalizePhotoUrl(targetPathOrUrl);
       if (finalUrl.isNotEmpty) {
-        final response = await http
-            .get(Uri.parse(finalUrl))
-            .timeout(const Duration(seconds: 5));
-        if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-          return response.bodyBytes;
+        final photoUri = Uri.tryParse(finalUrl);
+        if (photoUri != null) {
+          final apiHost =
+              Uri.tryParse(ApiConstants.baseUrl)?.host.toLowerCase() ?? '';
+          final isInternalHost =
+              apiHost.isNotEmpty && photoUri.host.toLowerCase() == apiHost;
+          final headers = <String, String>{};
+          if (isInternalHost) {
+            final token = await TokenStorageService.getToken();
+            if (token.isNotEmpty && !token.startsWith('offline_')) {
+              headers['Authorization'] = 'Bearer $token';
+            }
+          }
+          final response = await http
+              .get(photoUri, headers: headers.isEmpty ? null : headers)
+              .timeout(const Duration(seconds: 12));
+          if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
+            return response.bodyBytes;
+          }
         }
       }
     } catch (e) {

@@ -46,7 +46,9 @@ class AppUpdateController extends Controller
     public function check(Request $request)
     {
         $clientVersion = (string) ($request->input('version') ?: $request->query('version') ?: '1.0.0');
-        $result = AppUpdate::checkUpdate($clientVersion);
+        $rawCode = $request->input('version_code') ?? $request->query('version_code');
+        $clientVersionCode = is_numeric($rawCode) ? (int) $rawCode : null;
+        $result = AppUpdate::checkUpdate($clientVersion, $clientVersionCode);
 
         return response()->json([
             'success' => true,
@@ -88,17 +90,43 @@ class AppUpdateController extends Controller
             return $denied;
         }
 
-        $validator = Validator::make($request->all(), [
+        $normalizedInput = $request->all();
+        if (empty($normalizedInput['version']) && !empty($normalizedInput['version_name'])) {
+            $normalizedInput['version'] = $normalizedInput['version_name'];
+        }
+        if (empty($normalizedInput['description']) && !empty($normalizedInput['release_notes'])) {
+            $normalizedInput['description'] = $normalizedInput['release_notes'];
+        }
+        if (empty($normalizedInput['min_supported_version']) && !empty($normalizedInput['minimum_supported_version'])) {
+            $normalizedInput['min_supported_version'] = $normalizedInput['minimum_supported_version'];
+        }
+        if (empty($normalizedInput['type']) && array_key_exists('is_force_update', $normalizedInput)) {
+            $normalizedInput['type'] = filter_var($normalizedInput['is_force_update'], FILTER_VALIDATE_BOOLEAN)
+                ? 'mandatory'
+                : 'optional';
+        }
+        if (!array_key_exists('is_published', $normalizedInput) && array_key_exists('is_active', $normalizedInput)) {
+            $normalizedInput['is_published'] = $normalizedInput['is_active'];
+        }
+
+        $validator = Validator::make($normalizedInput, [
             'version' => ['required', 'string', 'max:32', 'regex:/^[0-9]+(\.[0-9]+)*(\+[0-9]+)?$/'],
+            'version_code' => ['nullable', 'integer', 'min:1'],
             'title' => ['required', 'string', 'max:255'],
             'description' => ['required', 'string'],
             'apk_url' => ['required', 'url', 'regex:/^https:\/\//i'],
+            'file_size' => ['nullable', 'integer', 'min:1'],
+            'sha256_checksum' => ['nullable', 'string', 'size:64', 'regex:/^[a-fA-F0-9]{64}$/'],
             'type' => ['nullable', 'in:optional,mandatory,OPTIONAL,MANDATORY'],
             'is_published' => ['nullable', 'boolean'],
             'min_supported_version' => ['nullable', 'string', 'max:32'],
+            'discord_user_id' => ['nullable', 'string', 'max:64'],
+            'discord_user_name' => ['nullable', 'string', 'max:128'],
         ], [
             'apk_url.regex' => 'Link download APK wajib menggunakan protokol aman HTTPS (https://).',
             'version.regex' => 'Format versi harus sesuai standar semantic versioning (contoh: 1.2.0).',
+            'sha256_checksum.size' => 'Checksum SHA-256 harus terdiri dari tepat 64 karakter heksadesimal.',
+            'sha256_checksum.regex' => 'Format checksum SHA-256 tidak valid (harus heksadesimal 64 karakter).',
         ]);
 
         if ($validator->fails()) {
@@ -109,20 +137,36 @@ class AppUpdateController extends Controller
             ], 422);
         }
 
-        $type = strtolower($request->input('type', 'optional')) === 'mandatory' ? 'mandatory' : 'optional';
-        $isPublished = filter_var($request->input('is_published', false), FILTER_VALIDATE_BOOLEAN);
+        $type = strtolower((string) ($normalizedInput['type'] ?? 'optional')) === 'mandatory' ? 'mandatory' : 'optional';
+        $isPublished = filter_var($normalizedInput['is_published'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $checksum = isset($normalizedInput['sha256_checksum']) && trim((string) $normalizedInput['sha256_checksum']) !== ''
+            ? strtolower(trim((string) $normalizedInput['sha256_checksum']))
+            : null;
 
         $update = AppUpdate::create([
-            'version' => trim($request->input('version')),
-            'title' => trim($request->input('title')),
-            'description' => trim($request->input('description')),
-            'apk_url' => trim($request->input('apk_url')),
+            'version' => trim((string) $normalizedInput['version']),
+            'version_code' => isset($normalizedInput['version_code']) && $normalizedInput['version_code'] !== ''
+                ? (int) $normalizedInput['version_code']
+                : null,
+            'title' => trim((string) $normalizedInput['title']),
+            'description' => trim((string) $normalizedInput['description']),
+            'apk_url' => trim((string) $normalizedInput['apk_url']),
+            'file_size' => isset($normalizedInput['file_size']) && $normalizedInput['file_size'] !== ''
+                ? (int) $normalizedInput['file_size']
+                : null,
+            'sha256_checksum' => $checksum,
             'type' => $type,
             'is_published' => $isPublished,
             'published_at' => $isPublished ? Carbon::now('Asia/Jakarta') : null,
-            'min_supported_version' => $request->input('min_supported_version') ? trim($request->input('min_supported_version')) : null,
-            'discord_user_id' => $request->input('discord_user_id'),
-            'discord_user_name' => $request->input('discord_user_name'),
+            'min_supported_version' => !empty($normalizedInput['min_supported_version'])
+                ? trim((string) $normalizedInput['min_supported_version'])
+                : null,
+            'discord_user_id' => !empty($normalizedInput['discord_user_id'])
+                ? trim((string) $normalizedInput['discord_user_id'])
+                : null,
+            'discord_user_name' => !empty($normalizedInput['discord_user_name'])
+                ? trim((string) $normalizedInput['discord_user_name'])
+                : null,
         ]);
 
         return response()->json([

@@ -460,7 +460,7 @@ class JadwalService {
             'Accept': 'application/json',
             'Authorization': 'Bearer $token',
           },
-        ).timeout(const Duration(seconds: 8));
+        ).timeout(const Duration(seconds: 20));
 
         if (response.statusCode == 200) {
           final body = jsonDecode(response.body);
@@ -850,7 +850,7 @@ class JadwalService {
             'Accept': 'application/json',
             'Authorization': 'Bearer $token',
           },
-        ).timeout(const Duration(seconds: 8));
+        ).timeout(const Duration(seconds: 20));
       } catch (_) {}
     }
   }

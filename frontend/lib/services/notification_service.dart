@@ -78,7 +78,7 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
 
     _periodicCheckTimer?.cancel();
     _periodicCheckTimer = Timer.periodic(
-      const Duration(seconds: 5),
+      const Duration(seconds: 30),
       (_) => checkDueRemindersNow(),
     );
   }

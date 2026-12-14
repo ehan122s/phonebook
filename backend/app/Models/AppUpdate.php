@@ -13,9 +13,12 @@ class AppUpdate extends Model
 
     protected $fillable = [
         'version',
+        'version_code',
         'title',
         'description',
         'apk_url',
+        'file_size',
+        'sha256_checksum',
         'type', // 'optional' or 'mandatory'
         'is_published',
         'published_at',
@@ -25,6 +28,8 @@ class AppUpdate extends Model
     ];
 
     protected $casts = [
+        'version_code' => 'integer',
+        'file_size' => 'integer',
         'is_published' => 'boolean',
         'published_at' => 'datetime',
     ];
@@ -60,7 +65,7 @@ class AppUpdate extends Model
      * Membandingkan versi client dengan versi server.
      * Mengembalikan status apakah client perlu update dan apakah update tersebut wajib.
      */
-    public static function checkUpdate(string $clientVersion): array
+    public static function checkUpdate(string $clientVersion, ?int $clientVersionCode = null): array
     {
         $cleanClient = preg_replace('/[^0-9.]/', '', explode('+', $clientVersion)[0]);
         $latest = self::getLatestPublished();
@@ -77,8 +82,16 @@ class AppUpdate extends Model
 
         $cleanLatest = preg_replace('/[^0-9.]/', '', explode('+', $latest->version)[0]);
 
-        // Periksa apakah versi server lebih tinggi dari versi klien
+        // Periksa apakah versi server lebih tinggi dari versi klien (SemVer atau version_code)
         $hasUpdate = version_compare($cleanClient, $cleanLatest, '<');
+        if (
+            !$hasUpdate &&
+            $cleanClient === $cleanLatest &&
+            $clientVersionCode !== null &&
+            $latest->version_code !== null
+        ) {
+            $hasUpdate = $clientVersionCode < (int) $latest->version_code;
+        }
 
         // Periksa apakah ada aturan min_supported_version yang memaksa update mandatory
         $isMandatory = false;

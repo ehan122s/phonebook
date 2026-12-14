@@ -57,7 +57,16 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
+      try {
+        await _authInitialization.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () {},
+        );
+      } catch (e) {
+        debugPrint('Google auth init warning: $e');
+      }
       LaporanService.clearCache();
+      if (!mounted) return;
       await GoogleAuthService.signInWithGoogle(context);
     } catch (e) {
       if (mounted) {
@@ -126,24 +135,51 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
-      await _authInitialization;
+      try {
+        await _authInitialization;
+      } catch (e) {
+        debugPrint('Auth initialization warning: $e');
+      }
 
-      final response = await AuthApiClient.instance.postJson(
-        Uri.parse('$baseUrl/api/login'),
-        body: {'email': inputEmail, 'password': inputPassword},
-      );
+      Future<http.Response> sendLoginRequest() {
+        return AuthApiClient.instance.postJson(
+          Uri.parse('$baseUrl/api/login'),
+          body: {'email': inputEmail, 'password': inputPassword},
+          timeout: const Duration(seconds: 28),
+        );
+      }
+
+      http.Response response;
+      try {
+        response = await sendLoginRequest();
+      } on TimeoutException {
+        response = await sendLoginRequest();
+      }
 
       Map<String, dynamic> data = {};
+      bool isValidJson = false;
       try {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
           data = decoded;
+          isValidJson = true;
         }
       } on FormatException {
         // Proxy/server error pages are not always JSON.
       }
 
       if (!mounted) return;
+
+      if (!isValidJson && response.statusCode == 200) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Respons server tidak valid. Periksa jaringan atau VPN/DNS Anda.',
+            ),
+          ),
+        );
+        return;
+      }
 
       if (response.statusCode == 200 &&
           data['success'] == true &&
@@ -274,6 +310,7 @@ class _LoginPageState extends State<LoginPage> {
         );
       }
     } catch (e) {
+      debugPrint('Login error: $e');
       if (!mounted) return;
       final errorMsg = e is TimeoutException
           ? 'Server terlalu lama merespons. Silakan coba login kembali.'

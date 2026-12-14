@@ -14,6 +14,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
+import java.security.MessageDigest
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -29,6 +31,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         const val CHANNEL_NAME = "com.cdkv.phonebook/notifications"
         const val STORAGE_CHANNEL_NAME = "com.cdkv.phonebook/storage"
+        const val APP_UPDATE_CHANNEL_NAME = "com.cdkv.phonebook/app_update"
         const val NOTIFICATION_CHANNEL_ID = "phonebook_reminder_channel_v2"
         const val NOTIFICATION_CHANNEL_NAME = "Notifikasi & Pengingat Jadwal Phonebook"
         const val PREFS_NAME = "phonebook_native_reminders"
@@ -399,6 +402,142 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // Saluran Khusus In-App Update (Verifikasi Signature Sertifikat & Instalasi APK Android)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            APP_UPDATE_CHANNEL_NAME
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "canRequestPackageInstalls" -> {
+                    val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                        applicationContext.packageManager.canRequestPackageInstalls()
+                    result.success(allowed)
+                }
+
+                "openUnknownAppSourcesSettings" -> {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:${applicationContext.packageName}")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                        }
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error(
+                            "SETTINGS_ERROR",
+                            e.message ?: "Gagal membuka pengaturan izin instalasi aplikasi",
+                            null
+                        )
+                    }
+                }
+
+                "verifyAndInstallApk" -> {
+                    try {
+                        val filePath = call.argument<String>("filePath") ?: ""
+                        val apkFile = File(filePath)
+                        if (!apkFile.exists() || apkFile.length() <= 0L) {
+                            result.error("FILE_NOT_FOUND", "File APK tidak ditemukan atau kosong.", null)
+                            return@setMethodCallHandler
+                        }
+
+                        if (!verifyApkSignatureMatchesCurrentApp(apkFile)) {
+                            result.success(
+                                mapOf(
+                                    "status" to "signature_mismatch",
+                                    "message" to "Tanda tangan sertifikat APK tidak cocok dengan aplikasi Phonebook yang terpasang."
+                                )
+                            )
+                            return@setMethodCallHandler
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            !applicationContext.packageManager.canRequestPackageInstalls()
+                        ) {
+                            result.success(
+                                mapOf(
+                                    "status" to "permission_required",
+                                    "message" to "Izin pemasangan aplikasi dari sumber tidak dikenal belum diaktifkan."
+                                )
+                            )
+                            return@setMethodCallHandler
+                        }
+
+                        val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            FileProvider.getUriForFile(
+                                applicationContext,
+                                "${applicationContext.packageName}.fileProvider.com.crazecoder.openfile",
+                                apkFile
+                            )
+                        } else {
+                            Uri.fromFile(apkFile)
+                        }
+
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success(mapOf("status" to "launched"))
+                    } catch (e: Exception) {
+                        result.error("INSTALL_ERROR", e.message ?: "Gagal menjalankan pemasang APK Android", null)
+                    }
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractCertSha256Set(packageInfo: android.content.pm.PackageInfo?): Set<String> {
+        if (packageInfo == null) return emptySet()
+        val hashes = mutableSetOf<String>()
+        val md = MessageDigest.getInstance("SHA-256")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = packageInfo.signingInfo
+            val signers = if (signingInfo != null) {
+                if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+            } else null
+            signers?.forEach { sig ->
+                val digest = md.digest(sig.toByteArray())
+                hashes.add(digest.joinToString("") { "%02x".format(it) })
+            }
+        } else {
+            packageInfo.signatures?.forEach { sig ->
+                val digest = md.digest(sig.toByteArray())
+                hashes.add(digest.joinToString("") { "%02x".format(it) })
+            }
+        }
+        return hashes
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkSignatureMatchesCurrentApp(apkFile: File): Boolean {
+        val pm = applicationContext.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return false
+        if (archiveInfo.packageName != applicationContext.packageName) {
+            return false
+        }
+
+        val installedInfo = pm.getPackageInfo(applicationContext.packageName, flags)
+        val installedSigs = extractCertSha256Set(installedInfo)
+        val archiveSigs = extractCertSha256Set(archiveInfo)
+
+        return installedSigs.isNotEmpty() &&
+            archiveSigs.isNotEmpty() &&
+            installedSigs.any { archiveSigs.contains(it) }
     }
 
     /**

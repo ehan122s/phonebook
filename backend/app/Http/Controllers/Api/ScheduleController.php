@@ -567,8 +567,8 @@ class ScheduleController extends Controller
             'server_delivered' => $delivered,
             'message' => $delivered
                 ? 'Pengingat WhatsApp berhasil dikirim dari server!'
-                : ($result['reason'] ?? 'Gagal mengirim pengingat WhatsApp melalui server Fonnte.'),
-            'gateway_result' => $result,
+                : 'Gagal mengirim pengingat WhatsApp melalui server Fonnte.',
+            'gateway_status' => $delivered ? 'sent' : 'failed',
             'target_phone' => $result['target'] ?? $targetPhone,
             'message_text' => $message,
         ], $delivered ? 200 : 502);
@@ -644,8 +644,8 @@ class ScheduleController extends Controller
             'server_delivered' => $delivered,
             'message' => $delivered
                 ? 'Pesan WhatsApp berhasil dikirim dari server!'
-                : ($result['reason'] ?? 'Gagal mengirim pesan WhatsApp melalui server Fonnte.'),
-            'gateway_result' => $result,
+                : 'Gagal mengirim pesan WhatsApp melalui server Fonnte.',
+            'gateway_status' => $delivered ? 'sent' : 'failed',
             'target_phone' => $result['target'] ?? $targetPhone,
             'message_text' => $message,
         ], $delivered ? 200 : 502);

@@ -28,7 +28,7 @@ class GoogleAuthService {
   /// - clientId: Diisi untuk Web dan iOS sesuai rekomendasi package google_sign_in.
   static final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: ['email', 'profile', 'openid'],
-    serverClientId: ApiConstants.googleClientIdWeb,
+    serverClientId: kIsWeb ? null : ApiConstants.googleClientIdWeb,
     clientId: kIsWeb
         ? ApiConstants.googleClientIdWeb
         : (defaultTargetPlatform == TargetPlatform.iOS
@@ -39,6 +39,11 @@ class GoogleAuthService {
   /// Memutuskan sesi akun Google lokal & sesi Supabase Auth (agar pengguna dapat berganti akun saat login berikutnya)
   static Future<void> signOut() async {
     LaporanService.clearCache();
+    try {
+      await TokenStorageService.clearToken();
+    } catch (e) {
+      debugPrint('TokenStorageService clearToken warning: $e');
+    }
     try {
       if (_isSupabaseReady) {
         await supa.Supabase.instance.client.auth.signOut();
@@ -85,6 +90,29 @@ class GoogleAuthService {
   ///   tidak mengizinkan loopback ke aplikasi internal sehingga menyebabkan loading tanpa henti.
   static Future<void> signInWithGoogle(BuildContext context) async {
     Map<String, dynamic>? googleProfile;
+
+    if (kIsWeb) {
+      if (_isSupabaseReady) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('pending_web_google_oauth', true);
+        if (!context.mounted) return;
+        final completed = await signInWithSupabaseOAuth(context);
+        if (completed || !context.mounted) return;
+        await prefs.remove('pending_web_google_oauth');
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Login Google di browser tidak selesai atau dibatalkan. Silakan coba lagi atau gunakan Email & Kata Sandi.',
+              ),
+              backgroundColor: Color(0xFFC62828),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+    }
 
     if (_isDesktop) {
       if (context.mounted) {
@@ -149,7 +177,7 @@ class GoogleAuthService {
 
       final launched = await supa.Supabase.instance.client.auth.signInWithOAuth(
         supa.OAuthProvider.google,
-        redirectTo: kIsWeb ? null : ApiConstants.supabaseRedirectUrl,
+        redirectTo: kIsWeb ? Uri.base.origin : ApiConstants.supabaseRedirectUrl,
         authScreenLaunchMode: kIsWeb
             ? supa.LaunchMode.platformDefault
             : supa.LaunchMode.inAppBrowserView,
@@ -171,6 +199,25 @@ class GoogleAuthService {
       return false;
     } finally {
       await sub?.cancel();
+    }
+  }
+
+  /// Menyelesaikan sesi OAuth Google di Flutter Web setelah browser redirect kembali.
+  static Future<bool> completePendingWebOAuth(BuildContext context) async {
+    if (!kIsWeb || !_isSupabaseReady) return false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isPending = prefs.getBool('pending_web_google_oauth') ?? false;
+      final session = supa.Supabase.instance.client.auth.currentSession;
+      if (!isPending && session == null) return false;
+      await prefs.remove('pending_web_google_oauth');
+      if (session == null || session.accessToken.isEmpty || !context.mounted) {
+        return false;
+      }
+      return await _completeSupabaseSession(context, session);
+    } catch (e) {
+      debugPrint('completePendingWebOAuth error: $e');
+      return false;
     }
   }
 
@@ -208,7 +255,7 @@ class GoogleAuthService {
               'Authorization': 'Bearer $jwt',
             },
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 28));
 
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body);
@@ -449,6 +496,7 @@ class GoogleAuthService {
       final authResponse = await AuthApiClient.instance.postJson(
         Uri.parse('$baseUrl/api/auth/google'),
         body: {'id_token': idToken},
+        timeout: const Duration(seconds: 28),
       );
 
       if (authResponse.statusCode >= 500) {
@@ -467,10 +515,27 @@ class GoogleAuthService {
         return;
       }
 
-      final decodedBody = jsonDecode(authResponse.body);
-      final authBody = decodedBody is Map<String, dynamic>
-          ? decodedBody
-          : <String, dynamic>{};
+      Map<String, dynamic> authBody = {};
+      try {
+        final decodedBody = jsonDecode(authResponse.body);
+        if (decodedBody is Map<String, dynamic>) {
+          authBody = decodedBody;
+        }
+      } on FormatException {
+        safelyCloseDialog();
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Respons server tidak valid (HTTP ${authResponse.statusCode}). Silakan coba lagi.',
+              ),
+              backgroundColor: const Color(0xFFC62828),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
       final authData = authBody['data'] is Map<String, dynamic>
           ? authBody['data'] as Map<String, dynamic>
           : <String, dynamic>{};
@@ -610,6 +675,7 @@ class GoogleAuthService {
           'wilayah': wilayah,
           'whatsapp_number': wa,
         },
+        timeout: const Duration(seconds: 28),
       );
 
       if (response.statusCode >= 500) {

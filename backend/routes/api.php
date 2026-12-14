@@ -29,6 +29,27 @@ Route::get('/test', function () {
     ]);
 });
 
+Route::get('/health', function () {
+    $dbOk = false;
+    $latencyMs = null;
+    $start = microtime(true);
+    try {
+        \Illuminate\Support\Facades\DB::select('SELECT 1');
+        $dbOk = true;
+        $latencyMs = (int) round((microtime(true) - $start) * 1000);
+    } catch (\Throwable $e) {
+        $dbOk = false;
+    }
+
+    return response()->json([
+        'success' => $dbOk,
+        'status' => $dbOk ? 'ok' : 'degraded',
+        'database' => $dbOk ? 'connected' : 'unavailable',
+        'latency_ms' => $latencyMs,
+        'timestamp' => now()->toIso8601String(),
+    ], $dbOk ? 200 : 503);
+});
+
 /*
 |--------------------------------------------------------------------------
 | Report Templates (Supabase PostgreSQL Form Configuration & Fields)
@@ -56,12 +77,12 @@ Route::middleware('auth.api')->group(function () {
 
     Route::get('/reports', [ReportController::class, 'index']);
     Route::post('/reports', [ReportController::class, 'store']);
-    Route::get('/reports/{id}', [ReportController::class, 'show']);
-    Route::put('/reports/{id}', [ReportController::class, 'update']);
-    Route::delete('/reports/{id}', [ReportController::class, 'destroy']);
+    Route::get('/reports/{id}', [ReportController::class, 'show'])->whereNumber('id');
+    Route::put('/reports/{id}', [ReportController::class, 'update'])->whereNumber('id');
+    Route::delete('/reports/{id}', [ReportController::class, 'destroy'])->whereNumber('id');
 
-    Route::post('/reports/{reportId}/photos', [ReportPhotoController::class, 'store']);
-    Route::delete('/report-photos/{id}', [ReportPhotoController::class, 'destroy']);
+    Route::post('/reports/{reportId}/photos', [ReportPhotoController::class, 'store'])->whereNumber('reportId');
+    Route::delete('/report-photos/{id}', [ReportPhotoController::class, 'destroy'])->whereNumber('id');
 
     Route::get('/reports/{reportId}/files', [ReportFileController::class, 'index'])->whereNumber('reportId');
     Route::post('/reports/{reportId}/files', [ReportFileController::class, 'store'])->whereNumber('reportId');
@@ -176,12 +197,12 @@ Route::middleware(['throttle:30,1'])->group(function () {
 Route::get('/app-update/latest', [AppUpdateController::class, 'latest']);
 Route::get('/app-update/check', [AppUpdateController::class, 'check']);
 Route::post('/app-update/check', [AppUpdateController::class, 'check']);
-Route::middleware('auth.api')->group(function () {
+Route::middleware(['auth.api', 'throttle:120,1'])->group(function () {
     Route::get('/app-update/history', [AppUpdateController::class, 'history']);
     Route::post('/app-update', [AppUpdateController::class, 'store']);
-    Route::post('/app-update/{id}/publish', [AppUpdateController::class, 'publish']);
-    Route::post('/app-update/{id}/unpublish', [AppUpdateController::class, 'unpublish']);
-    Route::delete('/app-update/{id}', [AppUpdateController::class, 'destroy']);
+    Route::post('/app-update/{id}/publish', [AppUpdateController::class, 'publish'])->whereNumber('id');
+    Route::post('/app-update/{id}/unpublish', [AppUpdateController::class, 'unpublish'])->whereNumber('id');
+    Route::delete('/app-update/{id}', [AppUpdateController::class, 'destroy'])->whereNumber('id');
     Route::post('/discord/send-update-panel', function (Request $request) {
         $user = $request->user();
         if (!$user || strtolower(trim((string) ($user->role ?? ''))) !== 'admin') {
@@ -201,11 +222,11 @@ Route::middleware('auth.api')->group(function () {
 | Users (Manajemen Pengguna - Database User)
 |--------------------------------------------------------------------------
 */
-Route::middleware('auth.api')->group(function () {
+Route::middleware(['auth.api', 'throttle:120,1'])->group(function () {
     Route::get('/users', [UserController::class, 'index']);
     Route::post('/users', [UserController::class, 'store']);
-    Route::put('/users/{id}', [UserController::class, 'update']);
-    Route::delete('/users/{id}', [UserController::class, 'destroy']);
+    Route::put('/users/{id}', [UserController::class, 'update'])->whereNumber('id');
+    Route::delete('/users/{id}', [UserController::class, 'destroy'])->whereNumber('id');
     Route::get('/admin/monitoring', [UserController::class, 'monitoring']);
 });
 
@@ -246,29 +267,29 @@ Route::middleware(['auth.api', 'throttle:20,1'])->group(function () {
 | Kelompok Tani Hutan (KTH) & Scan Dokumen Legalitas
 |--------------------------------------------------------------------------
 */
-Route::middleware('auth.api')->group(function () {
+Route::middleware(['auth.api', 'throttle:120,1'])->group(function () {
     Route::get('/kths', [KthController::class, 'index']);
     Route::post('/kths', [KthController::class, 'store']);
-    Route::get('/kths/{id}', [KthController::class, 'show']);
-    Route::put('/kths/{id}', [KthController::class, 'update']);
-    Route::delete('/kths/{id}', [KthController::class, 'destroy']);
+    Route::get('/kths/{id}', [KthController::class, 'show'])->whereNumber('id');
+    Route::put('/kths/{id}', [KthController::class, 'update'])->whereNumber('id');
+    Route::delete('/kths/{id}', [KthController::class, 'destroy'])->whereNumber('id');
 
-    Route::get('/kths/{kthId}/legalitas', [KthLegalitasController::class, 'index']);
-    Route::post('/kths/{kthId}/legalitas', [KthLegalitasController::class, 'store']);
-    Route::get('/kth-legalitas/{id}', [KthLegalitasController::class, 'show']);
-    Route::put('/kth-legalitas/{id}', [KthLegalitasController::class, 'update']);
-    Route::post('/kth-legalitas/{id}/replace-file', [KthLegalitasController::class, 'replaceFile']);
-    Route::get('/kth-legalitas/{id}/download', [KthLegalitasController::class, 'download']);
-    Route::delete('/kth-legalitas/{id}', [KthLegalitasController::class, 'destroy']);
+    Route::get('/kths/{kthId}/legalitas', [KthLegalitasController::class, 'index'])->whereNumber('kthId');
+    Route::post('/kths/{kthId}/legalitas', [KthLegalitasController::class, 'store'])->whereNumber('kthId');
+    Route::get('/kth-legalitas/{id}', [KthLegalitasController::class, 'show'])->whereNumber('id');
+    Route::put('/kth-legalitas/{id}', [KthLegalitasController::class, 'update'])->whereNumber('id');
+    Route::post('/kth-legalitas/{id}/replace-file', [KthLegalitasController::class, 'replaceFile'])->whereNumber('id');
+    Route::get('/kth-legalitas/{id}/download', [KthLegalitasController::class, 'download'])->whereNumber('id');
+    Route::delete('/kth-legalitas/{id}', [KthLegalitasController::class, 'destroy'])->whereNumber('id');
 
-    Route::get('/kths/{kthId}/members', [KthMemberController::class, 'index']);
-    Route::post('/kths/{kthId}/members', [KthMemberController::class, 'store']);
-    Route::put('/kth-members/{id}', [KthMemberController::class, 'update']);
-    Route::delete('/kth-members/{id}', [KthMemberController::class, 'destroy']);
+    Route::get('/kths/{kthId}/members', [KthMemberController::class, 'index'])->whereNumber('kthId');
+    Route::post('/kths/{kthId}/members', [KthMemberController::class, 'store'])->whereNumber('kthId');
+    Route::put('/kth-members/{id}', [KthMemberController::class, 'update'])->whereNumber('id');
+    Route::delete('/kth-members/{id}', [KthMemberController::class, 'destroy'])->whereNumber('id');
 
-    Route::get('/kths/{kthId}/attendances', [KthAttendanceController::class, 'index']);
-    Route::post('/kths/{kthId}/attendances', [KthAttendanceController::class, 'store']);
-    Route::get('/kth-attendances/{id}', [KthAttendanceController::class, 'show']);
-    Route::put('/kth-attendances/{id}', [KthAttendanceController::class, 'update']);
-    Route::delete('/kth-attendances/{id}', [KthAttendanceController::class, 'destroy']);
+    Route::get('/kths/{kthId}/attendances', [KthAttendanceController::class, 'index'])->whereNumber('kthId');
+    Route::post('/kths/{kthId}/attendances', [KthAttendanceController::class, 'store'])->whereNumber('kthId');
+    Route::get('/kth-attendances/{id}', [KthAttendanceController::class, 'show'])->whereNumber('id');
+    Route::put('/kth-attendances/{id}', [KthAttendanceController::class, 'update'])->whereNumber('id');
+    Route::delete('/kth-attendances/{id}', [KthAttendanceController::class, 'destroy'])->whereNumber('id');
 });
