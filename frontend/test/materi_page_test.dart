@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/pages/materi/materi.dart';
 import 'package:frontend/services/notification_service.dart';
+import 'package:frontend/widgets/bottom_nav.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeMaterialServer {
@@ -462,5 +463,51 @@ void main() {
     expect(find.text('Materi B1 Sukses'), findsOneWidget);
     expect(find.text('Materi A1 Sukses'), findsOneWidget);
     expect(find.text('Materi Lama Server'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Upload Materi FAB selalu melayang 12-16px di atas BottomNav pada layar pendek & panjang dengan system bottom padding',
+      (tester) async {
+    Future<void> verifyScreen(Size size, double bottomPadding) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(
+            size: size,
+            padding: EdgeInsets.only(bottom: bottomPadding),
+            viewPadding: EdgeInsets.only(bottom: bottomPadding),
+          ),
+          child: MaterialApp(
+            home: Scaffold(
+              extendBody: true,
+              body: const MateriPage(hasBottomNav: true),
+              bottomNavigationBar: BottomNav(
+                selectedIndex: 3,
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fabFinder = find.byType(FloatingActionButton);
+      final bottomNavFinder = find.byType(BottomNav);
+      expect(fabFinder, findsOneWidget);
+      expect(bottomNavFinder, findsOneWidget);
+
+      final fabRect = tester.getRect(fabFinder);
+      final bottomNavRect = tester.getRect(bottomNavFinder);
+      final double gapAboveBottomNav = bottomNavRect.top - fabRect.bottom;
+
+      expect(gapAboveBottomNav, greaterThanOrEqualTo(12.0));
+      expect(gapAboveBottomNav, lessThanOrEqualTo(16.0));
+    }
+
+    await verifyScreen(const Size(360, 640), 48.0);
+    await verifyScreen(const Size(412, 915), 24.0);
+    await verifyScreen(const Size(390, 844), 0.0);
   });
 }
