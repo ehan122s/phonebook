@@ -97,6 +97,44 @@ class UserControllerTest extends TestCase
         ])->assertStatus(200)->assertJson(['success' => true]);
     }
 
+    public function test_password_login_issues_a_sanctum_token_and_keeps_password_private(): void
+    {
+        $response = $this->postJson('/api/login', [
+        'email' => $this->regularUser->email,
+        'password' => 'secret123',
+        ]);
+
+        $response->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('data.user.id', $this->regularUser->id)
+        ->assertJsonStructure(['data' => ['user', 'token']])
+        ->assertJsonMissingPath('data.user.password');
+
+        $this->withToken($response->json('data.token'))
+        ->getJson('/api/user')
+        ->assertOk()
+        ->assertJsonPath('data.email', $this->regularUser->email);
+    }
+
+    public function test_password_login_does_not_disclose_whether_an_email_exists(): void
+    {
+        $wrongPassword = $this->postJson('/api/login', [
+        'email' => $this->regularUser->email,
+        'password' => 'incorrect',
+        ]);
+        $unknownEmail = $this->postJson('/api/login', [
+        'email' => 'unknown@kehutanan.go.id',
+        'password' => 'incorrect',
+        ]);
+
+        $wrongPassword->assertStatus(422)
+        ->assertJsonPath('message', 'Email atau password salah.');
+        $unknownEmail->assertStatus(422)
+        ->assertJsonPath('message', 'Email atau password salah.');
+        $this->assertNull($wrongPassword->json('data.token'));
+        $this->assertNull($unknownEmail->json('data.token'));
+    }
+
     public function test_admin_can_search_case_insensitive_edit_without_breaking_password_and_safely_delete_user_with_relations(): void
     {
         Sanctum::actingAs($this->admin);

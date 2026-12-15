@@ -105,6 +105,43 @@ class GoogleAuthTest extends TestCase
                  ]);
     }
 
+    public function test_rejects_expired_google_id_token(): void
+    {
+        Http::fake([
+            'https://oauth2.googleapis.com/tokeninfo*' => Http::response([
+                'iss' => 'https://accounts.google.com',
+                'aud' => '52603373586-iv996p86tugj1e4nnldh994p3cec4j7n.apps.googleusercontent.com',
+                'sub' => 'expired_google_sub',
+                'email' => 'expired@example.com',
+                'email_verified' => 'true',
+                'exp' => time(),
+            ], 200),
+        ]);
+
+        $this->postJson('/api/auth/google', ['id_token' => 'expired_token'])
+            ->assertStatus(401)
+            ->assertJsonPath('success', false);
+    }
+
+    public function test_rejects_google_id_token_without_subject(): void
+    {
+        Http::fake([
+            'https://oauth2.googleapis.com/tokeninfo*' => Http::response([
+                'iss' => 'https://accounts.google.com',
+                'aud' => '52603373586-iv996p86tugj1e4nnldh994p3cec4j7n.apps.googleusercontent.com',
+                'email' => 'missing-sub@example.com',
+                'email_verified' => 'true',
+                'exp' => time() + 3600,
+            ], 200),
+        ]);
+
+        $this->postJson('/api/auth/google', ['id_token' => 'missing_sub_token'])
+            ->assertStatus(422)
+            ->assertJsonPath('success', false);
+
+        $this->assertDatabaseMissing('users', ['email' => 'missing-sub@example.com']);
+    }
+
     public function test_authenticates_existing_user_with_valid_token()
     {
         $email = 'pegawai.test.' . time() . '@kehutanan.go.id';
@@ -222,6 +259,15 @@ class GoogleAuthTest extends TestCase
         $this->assertEquals('19980101 202301 1 001', $user->nip);
         $this->assertEquals('user', $user->role);
         $this->assertEquals('Aktif', $user->status);
+        $this->assertNotNull($user->email_verified_at);
+
+        $this->postJson('/api/auth/google', [
+            'id_token' => 'valid_token_new_user',
+            'nip' => '19980101 202301 1 001',
+            'jabatan' => 'Penyuluh Kehutanan Pemula',
+            'wilayah' => 'Garut Selatan',
+        ])->assertOk();
+        $this->assertSame(1, User::where('email', $email)->count());
 
         $user->delete();
     }

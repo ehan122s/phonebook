@@ -5,13 +5,13 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../constants/api_constants.dart';
+import '../../services/auth_api_client.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/laporan_service.dart';
 import '../../services/notification_service.dart';
@@ -118,6 +118,8 @@ class _LoginPageState extends State<LoginPage> {
       clearAuthSessionKeys(prefs);
 
   Future<void> login() async {
+    if (isLoading || isGoogleLoading) return;
+
     final inputEmail = emailController.text.trim();
     final inputPassword = passwordController.text;
 
@@ -140,25 +142,17 @@ class _LoginPageState extends State<LoginPage> {
       }
 
       Future<http.Response> sendLoginRequest() {
-        return http
-            .post(
-              Uri.parse('$baseUrl/api/login'),
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-              },
-              body: jsonEncode({'email': inputEmail, 'password': inputPassword}),
-            )
-            .timeout(const Duration(seconds: 28));
+        return AuthApiClient.instance.postJson(
+          Uri.parse('$baseUrl/api/login'),
+          body: {'email': inputEmail, 'password': inputPassword},
+          timeout: const Duration(seconds: 28),
+        );
       }
 
       http.Response response;
       try {
         response = await sendLoginRequest();
       } on TimeoutException {
-        // Retry 1x untuk mengatasi serverless cold start (Vercel + Supabase)
-        response = await sendLoginRequest();
-      } on http.ClientException {
         response = await sendLoginRequest();
       }
 
@@ -291,15 +285,24 @@ class _LoginPageState extends State<LoginPage> {
           ),
         );
       } else {
-        final message = switch (response.statusCode) {
-          401 || 422 =>
-            (data['message'] ?? 'Email atau password salah.').toString(),
-          429 => 'Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.',
-          500 || 502 || 503 || 504 =>
-            'Server sedang mengalami gangguan. Silakan coba lagi beberapa saat lagi.',
-          _ => (data['message'] ?? 'Login gagal (HTTP ${response.statusCode}).')
-              .toString(),
-        };
+        final String message;
+        if (response.statusCode == 401 || response.statusCode == 422) {
+          message =
+              (data['message'] ?? 'Email atau password salah.').toString();
+        } else if (response.statusCode == 429) {
+          message =
+              'Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.';
+        } else if (response.statusCode == 408) {
+          message =
+              'Server terlalu lama merespons. Silakan coba beberapa saat lagi.';
+        } else if (response.statusCode >= 500) {
+          message =
+              'Server sedang mengalami gangguan. Silakan coba lagi beberapa saat lagi.';
+        } else {
+          message = (data['message'] ??
+                  'Login gagal (HTTP ${response.statusCode}).')
+              .toString();
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(message),
@@ -311,13 +314,12 @@ class _LoginPageState extends State<LoginPage> {
       if (!mounted) return;
       final errorMsg = e is TimeoutException
           ? 'Server terlalu lama merespons. Silakan coba login kembali.'
-          : e is SocketException
-              ? 'Tidak ada koneksi internet atau server tidak terjangkau. Periksa jaringan/DNS Anda.'
-              : e is HandshakeException || e is TlsException
-                  ? 'Koneksi aman (SSL/TLS) ke server gagal. Periksa tanggal & waktu perangkat atau jaringan Anda.'
-                  : e is http.ClientException
-                      ? 'Koneksi ke server terganggu. Periksa jaringan Anda lalu coba lagi.'
-                      : 'Gagal terhubung ke server. Silakan coba beberapa saat lagi.';
+          : e is http.ClientException &&
+                  AuthApiClient.isNetworkUnavailable(e.message)
+              ? 'Jaringan atau DNS sedang tidak tersedia. Periksa koneksi Anda lalu coba lagi.'
+              : e is http.ClientException
+                  ? 'Server tidak dapat dijangkau saat ini. Periksa jaringan atau coba beberapa saat lagi.'
+                  : 'Terjadi kendala saat login. Silakan coba beberapa saat lagi.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(errorMsg)),
       );
