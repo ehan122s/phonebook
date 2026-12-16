@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -3440,9 +3441,15 @@ class _MateriPageState extends State<MateriPage> {
     // Deteksi apakah halaman berada di dalam tab dengan Bottom Navigation Bar
     final bool hasBottomNav =
         widget.hasBottomNav ?? !(ModalRoute.of(context)?.canPop ?? false);
-    // Jarak aman scrolling di bagian bawah agar konten tidak tertutup FAB dan BottomNav
-    final double bottomScrollPadding =
-        (hasBottomNav ? 88.0 : 16.0) + mediaQuery.padding.bottom + 76.0;
+    // Hitung jarak aman dinamis terhadap BottomNavigationBar (88 px) + safe area sistem
+    final double systemBottom = mediaQuery.viewPadding.bottom;
+    final double effectiveBottomOverlay = hasBottomNav
+        ? math.max(mediaQuery.padding.bottom, 88.0 + systemBottom)
+        : systemBottom;
+    // Spacing konsisten 14 px di atas garis atas BottomNavigationBar / batas bawah aman
+    final double fabBottomMargin = effectiveBottomOverlay + 14.0;
+    // Jarak aman scrolling di bagian bawah agar konten paling bawah tidak tertutup FAB/BottomNav
+    final double bottomScrollPadding = fabBottomMargin + 72.0;
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -3925,7 +3932,7 @@ class _MateriPageState extends State<MateriPage> {
         ),
       ),
       floatingActionButtonLocation:
-          _MateriFabLocation(hasBottomNav: hasBottomNav),
+          _MateriFabLocation(bottomMargin: fabBottomMargin),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showUploadMaterialModal,
         backgroundColor: const Color(0xFFF57C00),
@@ -3942,25 +3949,30 @@ class _MateriPageState extends State<MateriPage> {
 }
 
 class _MateriFabLocation extends FloatingActionButtonLocation {
-  final bool hasBottomNav;
+  final double bottomMargin;
 
-  const _MateriFabLocation({required this.hasBottomNav});
+  const _MateriFabLocation({required this.bottomMargin});
 
   @override
   Offset getOffset(ScaffoldPrelayoutGeometry scaffoldGeometry) {
-    final double fabX = scaffoldGeometry.scaffoldSize.width -
-        scaffoldGeometry.floatingActionButtonSize.width -
-        16.0;
+    final double fabX = math.max(
+      16.0,
+      scaffoldGeometry.scaffoldSize.width -
+          scaffoldGeometry.floatingActionButtonSize.width -
+          16.0,
+    );
 
-    // Jarak dari batas bawah: jika ada BottomNav, letakkan proporsional tepat di atas floating pill
-    // Jika tidak ada BottomNav (mode mandiri/notifikasi), gunakan margin standar 16.0
-    final double bottomMargin = hasBottomNav
-        ? (88.0 + scaffoldGeometry.minInsets.bottom)
-        : (16.0 + scaffoldGeometry.minInsets.bottom);
+    final double safeBottom = math.max(
+      bottomMargin,
+      scaffoldGeometry.minInsets.bottom + 14.0,
+    );
 
-    final double fabY = scaffoldGeometry.scaffoldSize.height -
-        scaffoldGeometry.floatingActionButtonSize.height -
-        bottomMargin;
+    final double fabY = math.max(
+      0.0,
+      scaffoldGeometry.scaffoldSize.height -
+          scaffoldGeometry.floatingActionButtonSize.height -
+          safeBottom,
+    );
 
     return Offset(fabX, fabY);
   }
@@ -4197,33 +4209,46 @@ class _MaterialCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: RichText(
-                    overflow: TextOverflow.ellipsis,
-                    text: TextSpan(
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark ? Colors.white60 : Colors.grey.shade700,
-                      ),
-                      children: [
-                        const TextSpan(text: 'Diupload oleh: '),
-                        TextSpan(
-                          text: uploaderName,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      RichText(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        text: TextSpan(
                           style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: isDark
-                                ? Colors.white
-                                : const Color(0xFF1E2923),
+                            fontSize: 12,
+                            color:
+                                isDark ? Colors.white60 : Colors.grey.shade700,
+                          ),
+                          children: [
+                            const TextSpan(text: 'Diupload oleh: '),
+                            TextSpan(
+                              text: uploaderName,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: isDark
+                                    ? Colors.white
+                                    : const Color(0xFF1E2923),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (uploadedAt.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          uploadedAt,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? Colors.white54 : Colors.grey.shade500,
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                ),
-                Text(
-                  uploadedAt,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? Colors.white54 : Colors.grey.shade500,
+                    ],
                   ),
                 ),
                 const SizedBox(width: 4),
