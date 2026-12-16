@@ -17,10 +17,13 @@ class User extends Authenticatable
         'password',
         'whatsapp_number',
         'role',
+        'employment_status',
         'nip',
         'jabatan',
         'wilayah',
+        'rank_grade',
         'avatar',
+        'address',
         'google_id',
         'status',
     ];

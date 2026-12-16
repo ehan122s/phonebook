@@ -20,6 +20,7 @@ class EmailVerificationTest extends TestCase
             'name' => 'Budi Santoso, S.Hut',
             'email' => 'Budi.Santoso@Example.com',
             'whatsapp_number' => '081234567890',
+            'employment_status' => 'PNS',
             'nip' => '198801012015031001',
             'jabatan' => 'Penyuluh Kehutanan',
             'wilayah' => 'CDK Wilayah Garut',
@@ -99,6 +100,10 @@ class EmailVerificationTest extends TestCase
         $dupRes = $this->postJson('/api/register', [
             'name' => 'Duplikat',
             'email' => 'BUDI.SANTOSO@example.com',
+            'whatsapp_number' => '081234567899',
+            'employment_status' => 'Non-ASN',
+            'jabatan' => 'Staf Administrasi',
+            'wilayah' => 'CDK Wilayah Garut',
             'password' => 'password123',
             'password_confirmation' => 'password123',
         ]);
@@ -113,6 +118,10 @@ class EmailVerificationTest extends TestCase
         $this->postJson('/api/register', [
             'name' => 'Siti Aminah',
             'email' => 'siti@example.com',
+            'whatsapp_number' => '081234567891',
+            'employment_status' => 'Non-ASN',
+            'jabatan' => 'Staf Administrasi',
+            'wilayah' => 'CDK Wilayah Garut',
             'password' => 'password123',
             'password_confirmation' => 'password123',
         ])->assertStatus(201);
@@ -150,6 +159,11 @@ class EmailVerificationTest extends TestCase
         $res = $this->postJson('/api/register', [
             'name' => 'Andi Wijaya',
             'email' => 'andi@example.com',
+            'whatsapp_number' => '081234567892',
+            'employment_status' => 'PPPK',
+            'nip' => '199001012023211001',
+            'jabatan' => 'Pengelola Ekosistem Hutan (PEH)',
+            'wilayah' => 'CDK Wilayah Garut',
             'password' => 'password123',
             'password_confirmation' => 'password123',
         ]);

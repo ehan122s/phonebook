@@ -198,11 +198,22 @@ class _LoginPageState extends State<LoginPage> {
             rawName.isNotEmpty ? rawName : userEmail.split('@').first;
         final userRole = (userMap['role'] ?? '').toString();
         final userNip = (userMap['nip'] ?? '').toString().trim();
-        final userJabatan = (userMap['jabatan'] ?? '').toString().trim();
-        final userWilayah = (userMap['wilayah'] ?? '').toString().trim();
-        final userWhatsapp =
-            (userMap['whatsapp_number'] ?? '').toString().trim();
-        final userAvatar = (userMap['avatar'] ?? '').toString().trim();
+        final userEmploymentStatus =
+            (userMap['employment_status'] ?? 'Non-ASN').toString().trim();
+        final userJabatan =
+            (userMap['jabatan'] ?? userMap['position'] ?? '').toString().trim();
+        final userWilayah =
+            (userMap['wilayah'] ?? userMap['work_unit'] ?? '').toString().trim();
+        final userRankGrade = (userMap['rank_grade'] ?? '').toString().trim();
+        final userWhatsapp = (userMap['whatsapp_number'] ??
+                userMap['phone'] ??
+                userMap['whatsapp'] ??
+                '')
+            .toString()
+            .trim();
+        final userAvatar =
+            (userMap['avatar'] ?? userMap['avatar_url'] ?? '').toString().trim();
+        final userAddress = (userMap['address'] ?? '').toString().trim();
 
         final isAdmin = _isAdminAccount(email: userEmail, role: userRole);
 
@@ -220,6 +231,12 @@ class _LoginPageState extends State<LoginPage> {
         await prefs.setString('login_method', 'email');
         await prefs.setString('nip', userNip);
         await prefs.setString('profil_nip', userNip);
+        await prefs.setString('employment_status', userEmploymentStatus);
+        await prefs.setString('profil_employment_status', userEmploymentStatus);
+        await prefs.setString('rank_grade', userRankGrade);
+        await prefs.setString('profil_rank_grade', userRankGrade);
+        await prefs.setString('address', userAddress);
+        await prefs.setString('profil_address', userAddress);
         await prefs.setString(
           'jabatan',
           userJabatan.isNotEmpty
@@ -769,18 +786,24 @@ Future<void> clearAuthSessionKeys(SharedPreferences prefs) async {
     'role',
     'login_method',
     'nip',
+    'employment_status',
     'jabatan',
     'wilayah',
+    'rank_grade',
     'whatsapp_number',
     'avatar',
+    'address',
     'profil_nama',
     'profil_email',
     'profil_email_nip',
     'profil_nip',
+    'profil_employment_status',
     'profil_jabatan',
     'profil_wilayah',
+    'profil_rank_grade',
     'profil_whatsapp',
     'profil_avatar',
+    'profil_address',
     'last_sync_time',
     'last_verified_email',
     'last_verified_password',
@@ -804,9 +827,12 @@ Future<void> saveAuthenticatedUserSession(
   required String fallbackEmail,
   String? fallbackName,
   String? fallbackNip,
+  String? fallbackEmploymentStatus,
   String? fallbackJabatan,
   String? fallbackWilayah,
+  String? fallbackRankGrade,
   String? fallbackWhatsapp,
+  String? fallbackAddress,
 }) async {
   await clearAuthSessionKeys(prefs);
   await NotificationService.instance.resetForAccountSwitch();
@@ -817,17 +843,37 @@ Future<void> saveAuthenticatedUserSession(
   final rawName = (userMap['name'] ?? fallbackName ?? '').toString().trim();
   final userName = rawName.isNotEmpty ? rawName : userEmail.split('@').first;
   final userNip = (userMap['nip'] ?? fallbackNip ?? '').toString().trim();
+  final rawEmploymentStatus =
+      (userMap['employment_status'] ?? fallbackEmploymentStatus ?? '')
+          .toString()
+          .trim();
+  final userEmploymentStatus =
+      rawEmploymentStatus.isNotEmpty ? rawEmploymentStatus : 'Non-ASN';
   final rawJabatan =
-      (userMap['jabatan'] ?? fallbackJabatan ?? '').toString().trim();
+      (userMap['jabatan'] ?? userMap['position'] ?? fallbackJabatan ?? '')
+          .toString()
+          .trim();
   final userJabatan =
       rawJabatan.isNotEmpty ? rawJabatan : 'Penyuluh Kehutanan';
   final rawWilayah =
-      (userMap['wilayah'] ?? fallbackWilayah ?? '').toString().trim();
+      (userMap['wilayah'] ?? userMap['work_unit'] ?? fallbackWilayah ?? '')
+          .toString()
+          .trim();
   final userWilayah =
       rawWilayah.isNotEmpty ? rawWilayah : 'CDK Wilayah Garut';
-  final userWhatsapp =
-      (userMap['whatsapp_number'] ?? fallbackWhatsapp ?? '').toString().trim();
-  final userAvatar = (userMap['avatar'] ?? '').toString().trim();
+  final userRankGrade =
+      (userMap['rank_grade'] ?? fallbackRankGrade ?? '').toString().trim();
+  final userWhatsapp = (userMap['whatsapp_number'] ??
+          userMap['phone'] ??
+          userMap['whatsapp'] ??
+          fallbackWhatsapp ??
+          '')
+      .toString()
+      .trim();
+  final userAvatar =
+      (userMap['avatar'] ?? userMap['avatar_url'] ?? '').toString().trim();
+  final userAddress =
+      (userMap['address'] ?? fallbackAddress ?? '').toString().trim();
 
   await TokenStorageService.setToken(token);
   if (userId.isNotEmpty) {
@@ -841,14 +887,20 @@ Future<void> saveAuthenticatedUserSession(
   await prefs.setString('login_method', 'email');
   await prefs.setString('nip', userNip);
   await prefs.setString('profil_nip', userNip);
+  await prefs.setString('employment_status', userEmploymentStatus);
+  await prefs.setString('profil_employment_status', userEmploymentStatus);
   await prefs.setString('jabatan', userJabatan);
   await prefs.setString('profil_jabatan', userJabatan);
   await prefs.setString('wilayah', userWilayah);
   await prefs.setString('profil_wilayah', userWilayah);
+  await prefs.setString('rank_grade', userRankGrade);
+  await prefs.setString('profil_rank_grade', userRankGrade);
   await prefs.setString('whatsapp_number', userWhatsapp);
   await prefs.setString('profil_whatsapp', userWhatsapp);
   await prefs.setString('avatar', userAvatar);
   await prefs.setString('profil_avatar', userAvatar);
+  await prefs.setString('address', userAddress);
+  await prefs.setString('profil_address', userAddress);
 }
 
 InputDecoration buildSoftGreenInputDecoration({

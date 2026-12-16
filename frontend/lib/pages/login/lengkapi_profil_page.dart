@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../constants/employee_constants.dart';
 import '../../services/google_auth_service.dart';
 
 class LengkapiProfilPage extends StatefulWidget {
@@ -19,9 +21,13 @@ class _LengkapiProfilPageState extends State<LengkapiProfilPage> {
 
   late final TextEditingController _emailCtrl;
   late final TextEditingController _namaCtrl;
+  String _employmentStatus = 'PNS';
   final _nipCtrl = TextEditingController();
-  final _jabatanCtrl = TextEditingController(text: 'Penyuluh Kehutanan');
-  final _wilayahCtrl = TextEditingController(text: 'CDK Wilayah Garut');
+  String _selectedPosition = EmployeeConstants.positions.first;
+  final _customPositionCtrl = TextEditingController();
+  final _wilayahCtrl =
+      TextEditingController(text: EmployeeConstants.workUnits.first);
+  final _rankGradeCtrl = TextEditingController();
   final _waCtrl = TextEditingController();
 
   bool _isLoading = false;
@@ -44,8 +50,9 @@ class _LengkapiProfilPageState extends State<LengkapiProfilPage> {
     _emailCtrl.dispose();
     _namaCtrl.dispose();
     _nipCtrl.dispose();
-    _jabatanCtrl.dispose();
+    _customPositionCtrl.dispose();
     _wilayahCtrl.dispose();
+    _rankGradeCtrl.dispose();
     _waCtrl.dispose();
     super.dispose();
   }
@@ -55,13 +62,23 @@ class _LengkapiProfilPageState extends State<LengkapiProfilPage> {
 
     setState(() => _isLoading = true);
 
+    final position = _selectedPosition == 'Lainnya'
+        ? _customPositionCtrl.text.trim()
+        : _selectedPosition;
+    final phone = EmployeeConstants.normalizeIndonesianPhone(_waCtrl.text);
+
     final registrationData = {
       'email': _emailCtrl.text.trim().toLowerCase(),
       'name': _namaCtrl.text.trim(),
-      'nip': _nipCtrl.text.trim(),
-      'jabatan': _jabatanCtrl.text.trim(),
+      'employment_status': _employmentStatus,
+      'nip': _nipCtrl.text.replaceAll(RegExp(r'\s+'), '').trim(),
+      'jabatan': position,
+      'position': position,
       'wilayah': _wilayahCtrl.text.trim(),
-      'whatsapp_number': _waCtrl.text.trim(),
+      'work_unit': _wilayahCtrl.text.trim(),
+      'rank_grade': _rankGradeCtrl.text.trim(),
+      'whatsapp_number': phone,
+      'phone': phone,
       'google_id': widget.googleData['google_id'] ?? '',
       'avatar': widget.googleData['avatar'] ?? '',
       'id_token': widget.googleData['id_token'] ?? '',
@@ -269,44 +286,109 @@ class _LengkapiProfilPageState extends State<LengkapiProfilPage> {
                         ),
                         const SizedBox(height: 16),
 
+                        // Status Kepegawaian
+                        _buildLabel('Status Kepegawaian *', isDark),
+                        DropdownButtonFormField<String>(
+                          initialValue: _employmentStatus,
+                          style: TextStyle(color: textColor, fontSize: 15),
+                          dropdownColor: cardBg,
+                          decoration: _inputDecoration(
+                            hint: 'Pilih status kepegawaian',
+                            icon: Icons.assignment_ind_outlined,
+                            isDark: isDark,
+                          ),
+                          items: EmployeeConstants.employmentStatuses
+                              .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                              .toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() => _employmentStatus = val);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 16),
+
                         // NIP
-                        _buildLabel('NIP (Nomor Induk Pegawai)', isDark),
+                        _buildLabel(
+                          EmployeeConstants.requiresNip(_employmentStatus)
+                              ? 'NIP / NI PPPK (18 Digit) *'
+                              : 'NIP / NI PPPK (Opsional)',
+                          isDark,
+                        ),
                         TextFormField(
                           controller: _nipCtrl,
                           keyboardType: TextInputType.number,
-                          style: TextStyle(color: textColor),
+                          maxLength: 18,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(18),
+                          ],
+                          style: TextStyle(color: textColor, fontSize: 15),
                           decoration: _inputDecoration(
-                            hint: 'Masukkan NIP (Kosongkan jika non-ASN)',
+                            hint: EmployeeConstants.requiresNip(_employmentStatus)
+                                ? 'Contoh: 198501012010011001'
+                                : 'Kosongkan jika non-ASN',
                             icon: Icons.pin_outlined,
                             isDark: isDark,
+                          ),
+                          validator: (val) => EmployeeConstants.validateNip(
+                            val,
+                            employmentStatus: _employmentStatus,
                           ),
                         ),
                         const SizedBox(height: 16),
 
                         // Jabatan
                         _buildLabel('Jabatan *', isDark),
-                        TextFormField(
-                          controller: _jabatanCtrl,
-                          style: TextStyle(color: textColor),
+                        DropdownButtonFormField<String>(
+                          initialValue: _selectedPosition,
+                          isExpanded: true,
+                          style: TextStyle(color: textColor, fontSize: 15),
+                          dropdownColor: cardBg,
                           decoration: _inputDecoration(
-                            hint: 'Contoh: Penyuluh Kehutanan Ahli Pertama',
+                            hint: 'Pilih jabatan Anda',
                             icon: Icons.work_outline_rounded,
                             isDark: isDark,
                           ),
-                          validator: (val) {
-                            if (val == null || val.trim().isEmpty) {
-                              return 'Jabatan wajib diisi';
+                          items: EmployeeConstants.positions
+                              .map((p) => DropdownMenuItem(
+                                    value: p,
+                                    child: Text(p, overflow: TextOverflow.ellipsis),
+                                  ))
+                              .toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() => _selectedPosition = val);
                             }
-                            return null;
                           },
                         ),
+                        if (_selectedPosition == 'Lainnya') ...[
+                          const SizedBox(height: 12),
+                          _buildLabel('Nama Jabatan *', isDark),
+                          TextFormField(
+                            controller: _customPositionCtrl,
+                            style: TextStyle(color: textColor, fontSize: 15),
+                            decoration: _inputDecoration(
+                              hint: 'Tuliskan jabatan Anda',
+                              icon: Icons.edit_note_rounded,
+                              isDark: isDark,
+                            ),
+                            validator: (val) {
+                              if (_selectedPosition == 'Lainnya' &&
+                                  (val == null || val.trim().isEmpty)) {
+                                return 'Nama jabatan wajib diisi.';
+                              }
+                              return null;
+                            },
+                          ),
+                        ],
                         const SizedBox(height: 16),
 
                         // Wilayah Kerja / Instansi
-                        _buildLabel('Wilayah Kerja / Instansi *', isDark),
+                        _buildLabel('Unit Kerja / Wilayah Tugas *', isDark),
                         TextFormField(
                           controller: _wilayahCtrl,
-                          style: TextStyle(color: textColor),
+                          style: TextStyle(color: textColor, fontSize: 15),
                           decoration: _inputDecoration(
                             hint: 'Contoh: CDK Wilayah Garut',
                             icon: Icons.location_city_outlined,
@@ -314,10 +396,23 @@ class _LengkapiProfilPageState extends State<LengkapiProfilPage> {
                           ),
                           validator: (val) {
                             if (val == null || val.trim().isEmpty) {
-                              return 'Wilayah kerja wajib diisi';
+                              return 'Unit kerja / wilayah tugas wajib diisi.';
                             }
                             return null;
                           },
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Pangkat / Golongan (Opsional)
+                        _buildLabel('Pangkat / Golongan (Opsional)', isDark),
+                        TextFormField(
+                          controller: _rankGradeCtrl,
+                          style: TextStyle(color: textColor, fontSize: 15),
+                          decoration: _inputDecoration(
+                            hint: 'Contoh: Penata Muda / III/a',
+                            icon: Icons.military_tech_outlined,
+                            isDark: isDark,
+                          ),
                         ),
                         const SizedBox(height: 16),
 
@@ -326,18 +421,14 @@ class _LengkapiProfilPageState extends State<LengkapiProfilPage> {
                         TextFormField(
                           controller: _waCtrl,
                           keyboardType: TextInputType.phone,
-                          style: TextStyle(color: textColor),
+                          style: TextStyle(color: textColor, fontSize: 15),
                           decoration: _inputDecoration(
                             hint: '08xxxxxxxxxx (Untuk notifikasi kegiatan)',
                             icon: Icons.phone_outlined,
                             isDark: isDark,
                           ),
-                          validator: (val) {
-                            if (val == null || val.trim().isEmpty) {
-                              return 'Nomor WhatsApp wajib diisi';
-                            }
-                            return null;
-                          },
+                          validator: (val) =>
+                              EmployeeConstants.validateIndonesianPhone(val),
                         ),
                         const SizedBox(height: 26),
 

@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -132,16 +133,78 @@ class AuthController extends Controller
         }
     }
 
+    private function normalizePhoneInput(Request $request): void
+    {
+        $rawPhone = $request->input('phone', $request->input('whatsapp', $request->input('whatsapp_number')));
+        if ($rawPhone !== null) {
+            $cleaned = preg_replace('/[\s\-\(\)\.]+/', '', trim((string) $rawPhone));
+            if (str_starts_with($cleaned, '+62')) {
+                $cleaned = '62' . substr($cleaned, 3);
+            }
+            $request->merge([
+                'phone_normalized' => $cleaned,
+            ]);
+        }
+
+        $position = $request->input('position', $request->input('jabatan'));
+        if ($position !== null && !$request->filled('position')) {
+            $request->merge(['position' => trim((string) $position)]);
+        }
+
+        $workUnit = $request->input('work_unit', $request->input('wilayah'));
+        if ($workUnit !== null && !$request->filled('work_unit')) {
+            $request->merge(['work_unit' => trim((string) $workUnit)]);
+        }
+
+        $rawNip = $request->input('nip');
+        if ($rawNip !== null) {
+            $cleanNip = preg_replace('/\s+/', '', trim((string) $rawNip));
+            $request->merge(['nip' => $cleanNip !== '' ? $cleanNip : null]);
+        }
+
+        $avatarUrl = $request->input('avatar_url', $request->input('avatar'));
+        if ($avatarUrl !== null && !$request->has('avatar')) {
+            $request->merge(['avatar' => $avatarUrl]);
+        }
+    }
+
     public function register(Request $request)
     {
+        $this->normalizePhoneInput($request);
+
+        $employmentStatus = trim((string) $request->input('employment_status', ''));
+        $requiresNip = in_array($employmentStatus, ['PNS', 'PPPK'], true);
+
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255',
+            'phone_normalized' => ['required', 'string', 'regex:/^(08|628)[0-9]{7,13}$/'],
             'password' => 'required|string|min:8|confirmed',
-            'nip' => 'nullable|string|max:50',
-            'jabatan' => 'nullable|string|max:100',
-            'wilayah' => 'nullable|string|max:150',
-            'whatsapp_number' => 'nullable|string|max:25',
+            'employment_status' => ['required', Rule::in(['PNS', 'PPPK', 'Non-ASN'])],
+            'nip' => $requiresNip
+                ? ['required', 'digits:18']
+                : ['nullable', 'digits:18'],
+            'position' => 'required|string|max:150',
+            'work_unit' => 'required|string|max:150',
+            'rank_grade' => 'nullable|string|max:100',
+            'avatar' => 'nullable|url:https|max:2000',
+            'address' => 'nullable|string|max:1000',
+        ], [
+            'name.required' => 'Nama lengkap beserta gelar wajib diisi.',
+            'email.required' => 'Email aktif wajib diisi.',
+            'email.email' => 'Format email tidak valid.',
+            'phone_normalized.required' => 'Nomor WhatsApp aktif wajib diisi.',
+            'phone_normalized.regex' => 'Format nomor WhatsApp harus diawali 08 atau 628 (contoh: 081234567890).',
+            'password.required' => 'Password wajib diisi.',
+            'password.min' => 'Password minimal 8 karakter.',
+            'password.confirmed' => 'Konfirmasi password tidak cocok.',
+            'employment_status.required' => 'Status kepegawaian wajib dipilih.',
+            'employment_status.in' => 'Status kepegawaian harus PNS, PPPK, atau Non-ASN.',
+            'nip.required' => 'NIP / NI PPPK wajib diisi 18 digit angka untuk PNS/PPPK.',
+            'nip.digits' => 'NIP / NI PPPK harus terdiri dari tepat 18 digit angka.',
+            'position.required' => 'Jabatan wajib diisi.',
+            'work_unit.required' => 'Unit kerja / wilayah tugas wajib diisi.',
+            'avatar.url' => 'URL foto profil harus menggunakan protokol HTTPS yang valid.',
         ]);
 
         $email = strtolower(trim($validated['email']));
@@ -157,10 +220,13 @@ class AuthController extends Controller
         }
 
         $name = trim($validated['name']);
-        $jabatan = trim((string) ($validated['jabatan'] ?? ''));
-        $wilayah = trim((string) ($validated['wilayah'] ?? ''));
+        $jabatan = trim($validated['position']);
+        $wilayah = trim($validated['work_unit']);
         $nip = trim((string) ($validated['nip'] ?? ''));
-        $whatsapp = trim((string) ($validated['whatsapp_number'] ?? ''));
+        $whatsapp = trim($validated['phone_normalized']);
+        $rankGrade = trim((string) ($validated['rank_grade'] ?? ''));
+        $address = trim((string) ($validated['address'] ?? ''));
+        $avatar = trim((string) ($validated['avatar'] ?? ''));
 
         $attributes = [
             'name' => $name,
@@ -168,10 +234,14 @@ class AuthController extends Controller
             'password' => Hash::make($validated['password']),
             'role' => 'user',
             'status' => 'Menunggu Verifikasi',
+            'employment_status' => $validated['employment_status'],
             'nip' => $nip !== '' ? $nip : null,
-            'jabatan' => $jabatan !== '' ? $jabatan : 'Penyuluh Kehutanan',
-            'wilayah' => $wilayah !== '' ? $wilayah : 'CDK Wilayah Garut',
-            'whatsapp_number' => $whatsapp !== '' ? $whatsapp : null,
+            'jabatan' => $jabatan,
+            'wilayah' => $wilayah,
+            'rank_grade' => $rankGrade !== '' ? $rankGrade : null,
+            'whatsapp_number' => $whatsapp,
+            'avatar' => $avatar !== '' ? $avatar : null,
+            'address' => $address !== '' ? $address : null,
         ];
 
         try {
@@ -658,23 +728,60 @@ class AuthController extends Controller
     public function updateProfile(Request $request)
     {
         $user = $request->user();
+        $this->normalizePhoneInput($request);
+
+        $targetEmploymentStatus = $request->has('employment_status')
+            ? trim((string) $request->input('employment_status'))
+            : (string) ($user->employment_status ?? 'Non-ASN');
+        $requiresNip = in_array($targetEmploymentStatus, ['PNS', 'PPPK'], true) && $request->has('employment_status');
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'whatsapp_number' => 'nullable|string|max:25',
-            'wilayah' => 'nullable|string|max:150',
+            'phone_normalized' => ['nullable', 'string', 'regex:/^(08|628)[0-9]{7,13}$/'],
+            'employment_status' => ['nullable', Rule::in(['PNS', 'PPPK', 'Non-ASN'])],
+            'nip' => $requiresNip
+                ? ['required', 'digits:18']
+                : ['nullable', 'digits:18'],
+            'position' => 'nullable|string|max:150',
+            'work_unit' => 'nullable|string|max:150',
+            'rank_grade' => 'nullable|string|max:100',
             'avatar' => 'nullable|url:https|max:2000',
+            'address' => 'nullable|string|max:1000',
+        ], [
+            'name.required' => 'Nama lengkap beserta gelar wajib diisi.',
+            'phone_normalized.regex' => 'Format nomor WhatsApp harus diawali 08 atau 628 (contoh: 081234567890).',
+            'employment_status.in' => 'Status kepegawaian harus PNS, PPPK, atau Non-ASN.',
+            'nip.required' => 'NIP / NI PPPK wajib diisi 18 digit angka untuk PNS/PPPK.',
+            'nip.digits' => 'NIP / NI PPPK harus terdiri dari tepat 18 digit angka.',
+            'avatar.url' => 'URL foto profil harus menggunakan protokol HTTPS yang valid.',
         ]);
 
         $user->name = trim($validated['name']);
-        if (array_key_exists('whatsapp_number', $validated)) {
-            $user->whatsapp_number = $validated['whatsapp_number'] ?? '';
+        if (array_key_exists('phone_normalized', $validated)) {
+            $user->whatsapp_number = $validated['phone_normalized'] ?? '';
         }
-        if (array_key_exists('wilayah', $validated)) {
-            $user->wilayah = $validated['wilayah'] ?? '';
+        if (array_key_exists('employment_status', $validated) && $validated['employment_status'] !== null) {
+            $user->employment_status = $validated['employment_status'];
+        }
+        if ($request->has('nip')) {
+            $user->nip = $validated['nip'] ?? null;
+        }
+        if (array_key_exists('position', $validated) && $validated['position'] !== null && trim($validated['position']) !== '') {
+            $user->jabatan = trim($validated['position']);
+        }
+        if (array_key_exists('work_unit', $validated) && $validated['work_unit'] !== null && trim($validated['work_unit']) !== '') {
+            $user->wilayah = trim($validated['work_unit']);
+        }
+        if ($request->has('rank_grade')) {
+            $rank = trim((string) ($validated['rank_grade'] ?? ''));
+            $user->rank_grade = $rank !== '' ? $rank : null;
         }
         if (array_key_exists('avatar', $validated)) {
             $user->avatar = $validated['avatar'] ?? '';
+        }
+        if ($request->has('address')) {
+            $addr = trim((string) ($validated['address'] ?? ''));
+            $user->address = $addr !== '' ? $addr : null;
         }
 
         $user->save();
@@ -682,7 +789,7 @@ class AuthController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Profil berhasil diperbarui',
-            'data' => $user,
+            'data' => $user->fresh(),
         ]);
     }
 

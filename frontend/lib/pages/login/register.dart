@@ -1,5 +1,5 @@
 // ============================================================================
-// [HALAMAN REGISTER - REDESIGN UI "MODERN SOFT GREEN"]
+// [HALAMAN REGISTER 2 LANGKAH - RAMAH PENGGUNA USIA 40-60 TAHUN]
 // File: lib/pages/login/register.dart
 // ============================================================================
 
@@ -8,10 +8,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../constants/api_constants.dart';
+import '../../constants/employee_constants.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/laporan_service.dart';
 import '../home/home.dart';
@@ -26,16 +28,26 @@ class RegisterPage extends StatefulWidget {
 }
 
 class _RegisterPageState extends State<RegisterPage> {
-  final _formKey = GlobalKey<FormState>();
+  final _step1FormKey = GlobalKey<FormState>();
+  final _step2FormKey = GlobalKey<FormState>();
 
+  int _currentStep = 0; // 0 = Data Akun & Kontak, 1 = Data Kepegawaian
+
+  // Langkah 1: Akun & Kontak
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _whatsappController = TextEditingController();
-  final _nipController = TextEditingController();
-  final _jabatanController = TextEditingController(text: 'Penyuluh Kehutanan');
-  final _wilayahController = TextEditingController(text: 'CDK Wilayah Garut');
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+
+  // Langkah 2: Kepegawaian
+  String _employmentStatus = 'PNS';
+  final _nipController = TextEditingController();
+  String _selectedPosition = EmployeeConstants.positions.first;
+  final _customPositionController = TextEditingController();
+  final _workUnitController =
+      TextEditingController(text: EmployeeConstants.workUnits.first);
+  final _rankGradeController = TextEditingController();
 
   bool _isLoading = false;
   bool _isGoogleLoading = false;
@@ -47,19 +59,22 @@ class _RegisterPageState extends State<RegisterPage> {
     _nameController.dispose();
     _emailController.dispose();
     _whatsappController.dispose();
-    _nipController.dispose();
-    _jabatanController.dispose();
-    _wilayahController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _nipController.dispose();
+    _customPositionController.dispose();
+    _workUnitController.dispose();
+    _rankGradeController.dispose();
     super.dispose();
   }
 
+  String get _resolvedPosition => _selectedPosition == 'Lainnya'
+      ? _customPositionController.text.trim()
+      : _selectedPosition;
+
   Future<void> _handleGoogleSignIn() async {
     if (_isLoading || _isGoogleLoading) return;
-    setState(() {
-      _isGoogleLoading = true;
-    });
+    setState(() => _isGoogleLoading = true);
 
     try {
       LaporanService.clearCache();
@@ -72,28 +87,38 @@ class _RegisterPageState extends State<RegisterPage> {
       }
     } finally {
       if (mounted) {
-        setState(() {
-          _isGoogleLoading = false;
-        });
+        setState(() => _isGoogleLoading = false);
       }
     }
   }
 
+  void _goToStep2() {
+    FocusScope.of(context).unfocus();
+    if (_step1FormKey.currentState?.validate() ?? false) {
+      setState(() => _currentStep = 1);
+    }
+  }
+
+  void _backToStep1() {
+    FocusScope.of(context).unfocus();
+    setState(() => _currentStep = 0);
+  }
+
   Future<void> _register() async {
     if (_isLoading || _isGoogleLoading) return;
-    if (!_formKey.currentState!.validate()) return;
+    if (!(_step2FormKey.currentState?.validate() ?? false)) return;
 
     FocusScope.of(context).unfocus();
-    setState(() {
-      _isLoading = true;
-    });
+    setState(() => _isLoading = true);
 
     final inputName = _nameController.text.trim();
     final inputEmail = _emailController.text.trim().toLowerCase();
-    final inputWhatsapp = _whatsappController.text.trim();
-    final inputNip = _nipController.text.trim();
-    final inputJabatan = _jabatanController.text.trim();
-    final inputWilayah = _wilayahController.text.trim();
+    final inputWhatsapp =
+        EmployeeConstants.normalizeIndonesianPhone(_whatsappController.text);
+    final inputNip = _nipController.text.replaceAll(RegExp(r'\s+'), '').trim();
+    final inputPosition = _resolvedPosition;
+    final inputWorkUnit = _workUnitController.text.trim();
+    final inputRankGrade = _rankGradeController.text.trim();
     final inputPassword = _passwordController.text;
     final inputConfirmPassword = _confirmPasswordController.text;
 
@@ -108,10 +133,15 @@ class _RegisterPageState extends State<RegisterPage> {
             body: jsonEncode({
               'name': inputName,
               'email': inputEmail,
+              'phone': inputWhatsapp,
               'whatsapp_number': inputWhatsapp,
-              'nip': inputNip,
-              'jabatan': inputJabatan,
-              'wilayah': inputWilayah,
+              'employment_status': _employmentStatus,
+              'nip': inputNip.isNotEmpty ? inputNip : null,
+              'position': inputPosition,
+              'jabatan': inputPosition,
+              'work_unit': inputWorkUnit,
+              'wilayah': inputWorkUnit,
+              'rank_grade': inputRankGrade.isNotEmpty ? inputRankGrade : null,
               'password': inputPassword,
               'password_confirmation': inputConfirmPassword,
             }),
@@ -138,8 +168,10 @@ class _RegisterPageState extends State<RegisterPage> {
           data['success'] == true) {
         if (data['requires_verification'] == true ||
             data['data']?['token'] == null) {
-          final targetEmail =
-              (data['data']?['email'] ?? inputEmail).toString().trim().toLowerCase();
+          final targetEmail = (data['data']?['email'] ?? inputEmail)
+              .toString()
+              .trim()
+              .toLowerCase();
           final expiresMinutes = int.tryParse(
                 (data['data']?['expires_in_minutes'] ?? 10).toString(),
               ) ??
@@ -180,8 +212,10 @@ class _RegisterPageState extends State<RegisterPage> {
           fallbackEmail: inputEmail,
           fallbackName: inputName,
           fallbackNip: inputNip,
-          fallbackJabatan: inputJabatan,
-          fallbackWilayah: inputWilayah,
+          fallbackEmploymentStatus: _employmentStatus,
+          fallbackJabatan: inputPosition,
+          fallbackWilayah: inputWorkUnit,
+          fallbackRankGrade: inputRankGrade,
           fallbackWhatsapp: inputWhatsapp,
         );
 
@@ -189,7 +223,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Pendaftaran berhasil! Selamat datang di Phonebook.'),
+            content: Text('Pendaftaran berhasil! Selamat datang di SIMPUL.'),
             backgroundColor: kPrimaryGreen,
           ),
         );
@@ -228,14 +262,12 @@ class _RegisterPageState extends State<RegisterPage> {
       _showErrorSnackBar(
         'Koneksi aman (SSL/TLS) gagal. Periksa tanggal & waktu perangkat Anda.',
       );
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       _showErrorSnackBar('Gagal mendaftar ke server. Silakan coba lagi.');
     } finally {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
+        setState(() => _isLoading = false);
       }
     }
   }
@@ -253,14 +285,17 @@ class _RegisterPageState extends State<RegisterPage> {
       }
     }
     final msg = (data['message'] ?? '').toString().trim();
-    return msg.isNotEmpty ? msg : 'Data pendaftaran tidak valid. Periksa kembali isian Anda.';
+    return msg.isNotEmpty
+        ? msg
+        : 'Data pendaftaran tidak valid. Mohon periksa kembali isian Anda.';
   }
 
   void _showErrorSnackBar(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message, style: const TextStyle(fontSize: 14.5)),
+        content: Text(message, style: const TextStyle(fontSize: 15)),
         backgroundColor: Colors.red.shade700,
+        behavior: SnackBarBehavior.floating,
       ),
     );
   }
@@ -279,9 +314,9 @@ class _RegisterPageState extends State<RegisterPage> {
             child: Center(
               child: SingleChildScrollView(
                 physics: const ClampingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
+                  constraints: const BoxConstraints(maxWidth: 480),
                   child: _buildRegisterCard(isDark),
                 ),
               ),
@@ -297,10 +332,6 @@ class _RegisterPageState extends State<RegisterPage> {
     final borderCol = isDark
         ? const Color(0xFF2E3D34)
         : kLightGreen.withValues(alpha: 0.6);
-    final inputStyle = TextStyle(
-      fontSize: 16,
-      color: isDark ? Colors.white : kTextMain,
-    );
 
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
@@ -311,219 +342,29 @@ class _RegisterPageState extends State<RegisterPage> {
           BoxShadow(
             color: kPrimaryGreen.withValues(alpha: isDark ? 0.22 : 0.10),
             blurRadius: 32,
-            spreadRadius: 0,
             offset: const Offset(0, 14),
           ),
         ],
         border: Border.all(color: borderCol, width: 1),
       ),
-      child: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildHeader(isDark),
-            const SizedBox(height: 26),
-            TextFormField(
-              controller: _nameController,
-              textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.next,
-              style: inputStyle,
-              decoration: buildSoftGreenInputDecoration(
-                label: 'Nama Lengkap & Gelar',
-                icon: Icons.badge_outlined,
-                isDark: isDark,
-              ),
-              validator: (val) {
-                if (val == null || val.trim().isEmpty) {
-                  return 'Nama lengkap wajib diisi';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _emailController,
-              keyboardType: TextInputType.emailAddress,
-              textInputAction: TextInputAction.next,
-              style: inputStyle,
-              decoration: buildSoftGreenInputDecoration(
-                label: 'Email',
-                icon: Icons.email_outlined,
-                isDark: isDark,
-              ),
-              validator: (val) {
-                final text = (val ?? '').trim();
-                if (text.isEmpty) return 'Email wajib diisi';
-                final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-                if (!emailRegex.hasMatch(text)) {
-                  return 'Format email tidak valid';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _whatsappController,
-              keyboardType: TextInputType.phone,
-              textInputAction: TextInputAction.next,
-              style: inputStyle,
-              decoration: buildSoftGreenInputDecoration(
-                label: 'Nomor WhatsApp / HP Aktif',
-                hintText: '08xxxxxxxxxx',
-                icon: Icons.phone_outlined,
-                isDark: isDark,
-              ),
-              validator: (val) {
-                final text = (val ?? '').trim();
-                if (text.isEmpty) {
-                  return 'Nomor WhatsApp / HP aktif wajib diisi';
-                }
-                if (text.length < 9) {
-                  return 'Nomor WhatsApp terlalu pendek';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _nipController,
-              keyboardType: TextInputType.number,
-              textInputAction: TextInputAction.next,
-              style: inputStyle,
-              decoration: buildSoftGreenInputDecoration(
-                label: 'NIP (Opsional)',
-                hintText: 'Kosongkan jika non-ASN',
-                icon: Icons.pin_outlined,
-                isDark: isDark,
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _jabatanController,
-              textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.next,
-              style: inputStyle,
-              decoration: buildSoftGreenInputDecoration(
-                label: 'Jabatan',
-                icon: Icons.work_outline_rounded,
-                isDark: isDark,
-              ),
-              validator: (val) {
-                if (val == null || val.trim().isEmpty) {
-                  return 'Jabatan wajib diisi';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _wilayahController,
-              textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.next,
-              style: inputStyle,
-              decoration: buildSoftGreenInputDecoration(
-                label: 'Wilayah Kerja / Instansi',
-                icon: Icons.location_city_outlined,
-                isDark: isDark,
-              ),
-              validator: (val) {
-                if (val == null || val.trim().isEmpty) {
-                  return 'Wilayah kerja wajib diisi';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _passwordController,
-              obscureText: _obscurePassword,
-              textInputAction: TextInputAction.next,
-              style: inputStyle,
-              decoration: buildSoftGreenInputDecoration(
-                label: 'Password',
-                icon: Icons.lock_outline,
-                isDark: isDark,
-                suffix: IconButton(
-                  tooltip: _obscurePassword
-                      ? 'Tampilkan password'
-                      : 'Sembunyikan password',
-                  icon: Icon(
-                    _obscurePassword
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                    color: isDark ? const Color(0xFF81C784) : kSecondaryGreen,
-                    size: 24,
-                  ),
-                  onPressed: () {
-                    setState(() {
-                      _obscurePassword = !_obscurePassword;
-                    });
-                  },
-                ),
-              ),
-              validator: (val) {
-                if (val == null || val.isEmpty) {
-                  return 'Password wajib diisi';
-                }
-                if (val.length < 8) {
-                  return 'Password minimal 8 karakter';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _confirmPasswordController,
-              obscureText: _obscureConfirmPassword,
-              textInputAction: TextInputAction.done,
-              style: inputStyle,
-              onFieldSubmitted: (_) {
-                if (!_isLoading && !_isGoogleLoading) _register();
-              },
-              decoration: buildSoftGreenInputDecoration(
-                label: 'Konfirmasi Password',
-                icon: Icons.lock_reset_outlined,
-                isDark: isDark,
-                suffix: IconButton(
-                  tooltip: _obscureConfirmPassword
-                      ? 'Tampilkan password'
-                      : 'Sembunyikan password',
-                  icon: Icon(
-                    _obscureConfirmPassword
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                    color: isDark ? const Color(0xFF81C784) : kSecondaryGreen,
-                    size: 24,
-                  ),
-                  onPressed: () {
-                    setState(() {
-                      _obscureConfirmPassword = !_obscureConfirmPassword;
-                    });
-                  },
-                ),
-              ),
-              validator: (val) {
-                if (val == null || val.isEmpty) {
-                  return 'Konfirmasi password wajib diisi';
-                }
-                if (val != _passwordController.text) {
-                  return 'Konfirmasi password tidak cocok';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 26),
-            _buildRegisterButton(),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildHeader(isDark),
+          const SizedBox(height: 20),
+          _buildStepIndicator(isDark),
+          const SizedBox(height: 22),
+          if (_currentStep == 0) _buildStep1Form(isDark) else _buildStep2Form(isDark),
+          if (_currentStep == 0) ...[
             const SizedBox(height: 22),
             _buildOrDivider(isDark),
-            const SizedBox(height: 22),
+            const SizedBox(height: 18),
             _buildGoogleButton(isDark),
-            const SizedBox(height: 20),
-            _buildLoginLink(isDark),
           ],
-        ),
+          const SizedBox(height: 20),
+          _buildLoginLink(isDark),
+        ],
       ),
     );
   }
@@ -535,111 +376,622 @@ class _RegisterPageState extends State<RegisterPage> {
           alignment: Alignment.centerLeft,
           child: IconButton(
             tooltip: 'Kembali ke Login',
-            onPressed: _isLoading ? null : () => Navigator.of(context).pop(),
+            onPressed: _isLoading
+                ? null
+                : () {
+                    if (_currentStep == 1) {
+                      _backToStep1();
+                    } else {
+                      Navigator.of(context).pop();
+                    }
+                  },
             style: IconButton.styleFrom(
+              minimumSize: const Size(48, 48),
               backgroundColor: isDark
                   ? const Color(0xFF243329)
                   : kLightGreen.withValues(alpha: 0.45),
               foregroundColor: isDark ? const Color(0xFF81C784) : kDarkGreen,
             ),
-            icon: const Icon(Icons.arrow_back_rounded),
+            icon: const Icon(Icons.arrow_back_rounded, size: 24),
           ),
         ),
         const SizedBox(height: 4),
         ClipRRect(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(18),
           child: Image.asset(
             'assets/images/logo_phonebook.jpeg',
-            width: 88,
-            height: 88,
+            width: 72,
+            height: 72,
             fit: BoxFit.contain,
-            errorBuilder: (context, error, stackTrace) {
-              return Container(
-                width: 88,
-                height: 88,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: kLightGreen.withValues(alpha: 0.45),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.forest_outlined,
-                  size: 48,
-                  color: kPrimaryGreen,
-                ),
-              );
-            },
+            errorBuilder: (context, error, stackTrace) => Container(
+              width: 72,
+              height: 72,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: kLightGreen.withValues(alpha: 0.45),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.forest_outlined, size: 40, color: kPrimaryGreen),
+            ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Text(
-          'DAFTAR AKUN',
+          'DAFTAR AKUN PEGAWAI',
           textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: 25,
+            fontSize: 22,
             fontWeight: FontWeight.w800,
-            letterSpacing: 2.2,
+            letterSpacing: 1.0,
             color: isDark ? Colors.white : kDarkGreen,
           ),
         ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF26352B)
-                : kLightGreen.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Text(
-            'Aplikasi Pelaporan Kehutanan',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.4,
-              color: isDark ? const Color(0xFF81C784) : kSecondaryGreen,
-            ),
+        const SizedBox(height: 6),
+        Text(
+          'SIMPUL • Cabang Dinas Kehutanan Wilayah V Garut',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+            color: isDark ? const Color(0xFF81C784) : kSecondaryGreen,
           ),
         ),
       ],
     );
   }
 
-  Widget _buildRegisterButton() {
-    return SizedBox(
-      width: double.infinity,
-      height: 56,
-      child: ElevatedButton(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: kPrimaryGreen,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: kPrimaryGreen.withValues(alpha: 0.6),
-          disabledForegroundColor: Colors.white70,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          elevation: 2,
-          shadowColor: kPrimaryGreen.withValues(alpha: 0.35),
+  Widget _buildStepIndicator(bool isDark) {
+    final activeColor = isDark ? const Color(0xFF81C784) : kPrimaryGreen;
+    final inactiveBg = isDark ? const Color(0xFF26352B) : const Color(0xFFEAF2EC);
+    final lineColor = _currentStep == 1 ? activeColor : (isDark ? const Color(0xFF2E3D34) : Colors.grey.shade300);
+
+    Widget stepCircle(int stepIndex, String label) {
+      final isActive = _currentStep == stepIndex;
+      final isCompleted = _currentStep > stepIndex;
+      return Expanded(
+        child: Column(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: (isActive || isCompleted) ? activeColor : inactiveBg,
+              ),
+              child: isCompleted
+                  ? const Icon(Icons.check_rounded, size: 20, color: Colors.white)
+                  : Text(
+                      '${stepIndex + 1}',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: isActive
+                            ? (isDark ? const Color(0xFF121814) : Colors.white)
+                            : (isDark ? Colors.white60 : Colors.grey.shade700),
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
+                color: isActive
+                    ? (isDark ? Colors.white : kDarkGreen)
+                    : (isDark ? Colors.white60 : kTextSecondary),
+              ),
+            ),
+          ],
         ),
-        onPressed: (_isLoading || _isGoogleLoading) ? null : _register,
-        child: _isLoading
-            ? const SizedBox(
-                width: 26,
-                height: 26,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.4,
-                  color: Colors.white,
-                ),
-              )
-            : const Text(
-                'DAFTAR',
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF17211B) : const Color(0xFFF3F8F4),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2E3D34) : const Color(0xFFD5E6D9),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          stepCircle(0, 'Langkah 1\nData Akun & Kontak'),
+          Padding(
+            padding: const EdgeInsets.only(top: 17),
+            child: Container(
+              width: 36,
+              height: 3,
+              decoration: BoxDecoration(
+                color: lineColor,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+          stepCircle(1, 'Langkah 2\nData Kepegawaian'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFieldLabel(
+    String label, {
+    required bool isRequired,
+    required bool isDark,
+    String? helperBadge,
+  }) {
+    final textColor = isDark ? Colors.white : const Color(0xFF1E2923);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                color: textColor,
+              ),
+            ),
+          ),
+          if (isRequired)
+            const Text(
+              ' *',
+              style: TextStyle(
+                color: Colors.red,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: Text(
+                helperBadge ?? '(Opsional)',
                 style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16.5,
-                  letterSpacing: 1.2,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? Colors.white60 : Colors.grey.shade600,
                 ),
               ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStep1Form(bool isDark) {
+    final inputStyle = TextStyle(
+      fontSize: 16,
+      color: isDark ? Colors.white : kTextMain,
+    );
+
+    return Form(
+      key: _step1FormKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Tanda bintang merah (*) wajib diisi.',
+            style: TextStyle(
+              fontSize: 13,
+              color: isDark ? Colors.white70 : Colors.grey.shade700,
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          _buildFieldLabel('Nama Lengkap + Gelar', isRequired: true, isDark: isDark),
+          TextFormField(
+            controller: _nameController,
+            textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.next,
+            style: inputStyle,
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              hintText: 'Contoh: Budi Santoso, S.Hut.',
+              icon: Icons.badge_outlined,
+              isDark: isDark,
+            ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+            validator: (val) {
+              if (val == null || val.trim().isEmpty) {
+                return 'Nama lengkap beserta gelar wajib diisi.';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 16),
+
+          _buildFieldLabel('Email Aktif', isRequired: true, isDark: isDark),
+          TextFormField(
+            controller: _emailController,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.next,
+            style: inputStyle,
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              hintText: 'Contoh: nama@gmail.com',
+              icon: Icons.email_outlined,
+              isDark: isDark,
+            ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+            validator: EmployeeConstants.validateEmail,
+          ),
+          const SizedBox(height: 16),
+
+          _buildFieldLabel('Nomor WhatsApp Aktif', isRequired: true, isDark: isDark),
+          TextFormField(
+            controller: _whatsappController,
+            keyboardType: TextInputType.phone,
+            textInputAction: TextInputAction.next,
+            style: inputStyle,
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              hintText: '081234567890 atau 6281234567890',
+              icon: Icons.phone_outlined,
+              isDark: isDark,
+            ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+            validator: (val) => EmployeeConstants.validateIndonesianPhone(val),
+          ),
+          const SizedBox(height: 16),
+
+          _buildFieldLabel('Password (Minimal 8 Karakter)', isRequired: true, isDark: isDark),
+          TextFormField(
+            controller: _passwordController,
+            obscureText: _obscurePassword,
+            textInputAction: TextInputAction.next,
+            style: inputStyle,
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              hintText: 'Masukkan minimal 8 karakter',
+              icon: Icons.lock_outline,
+              isDark: isDark,
+              suffix: IconButton(
+                tooltip: _obscurePassword ? 'Tampilkan password' : 'Sembunyikan password',
+                icon: Icon(
+                  _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                  color: isDark ? const Color(0xFF81C784) : kSecondaryGreen,
+                  size: 24,
+                ),
+                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+              ),
+            ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+            validator: (val) {
+              if (val == null || val.isEmpty) {
+                return 'Password wajib diisi.';
+              }
+              if (val.length < 8) {
+                return 'Password minimal harus 8 karakter.';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 16),
+
+          _buildFieldLabel('Konfirmasi Password', isRequired: true, isDark: isDark),
+          TextFormField(
+            controller: _confirmPasswordController,
+            obscureText: _obscureConfirmPassword,
+            textInputAction: TextInputAction.done,
+            style: inputStyle,
+            onFieldSubmitted: (_) => _goToStep2(),
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              hintText: 'Ketik ulang password yang sama',
+              icon: Icons.lock_reset_outlined,
+              isDark: isDark,
+              suffix: IconButton(
+                tooltip: _obscureConfirmPassword ? 'Tampilkan password' : 'Sembunyikan password',
+                icon: Icon(
+                  _obscureConfirmPassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                  color: isDark ? const Color(0xFF81C784) : kSecondaryGreen,
+                  size: 24,
+                ),
+                onPressed: () => setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
+              ),
+            ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+            validator: (val) {
+              if (val == null || val.isEmpty) {
+                return 'Konfirmasi password wajib diisi.';
+              }
+              if (val != _passwordController.text) {
+                return 'Konfirmasi password tidak cocok dengan password di atas.';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 24),
+
+          SizedBox(
+            width: double.infinity,
+            height: 54,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kPrimaryGreen,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                elevation: 2,
+              ),
+              onPressed: (_isLoading || _isGoogleLoading) ? null : _goToStep2,
+              icon: const Icon(Icons.arrow_forward_rounded, size: 22),
+              label: const Text(
+                'Lanjut ke Data Kepegawaian',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStep2Form(bool isDark) {
+    final inputStyle = TextStyle(
+      fontSize: 16,
+      color: isDark ? Colors.white : kTextMain,
+    );
+    final requiresNip = EmployeeConstants.requiresNip(_employmentStatus);
+    final dropdownBg = isDark ? const Color(0xFF243329) : Colors.white;
+
+    return Form(
+      key: _step2FormKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildFieldLabel('Status Kepegawaian', isRequired: true, isDark: isDark),
+          DropdownButtonFormField<String>(
+            initialValue: _employmentStatus,
+            dropdownColor: dropdownBg,
+            style: inputStyle,
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              icon: Icons.assignment_ind_outlined,
+              isDark: isDark,
+            ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+            items: EmployeeConstants.employmentStatuses
+                .map((status) => DropdownMenuItem(value: status, child: Text(status)))
+                .toList(),
+            onChanged: (value) {
+              if (value != null) {
+                setState(() {
+                  _employmentStatus = value;
+                });
+              }
+            },
+          ),
+          const SizedBox(height: 16),
+
+          _buildFieldLabel(
+            'NIP / NI PPPK (18 Digit Angka)',
+            isRequired: requiresNip,
+            isDark: isDark,
+          ),
+          TextFormField(
+            controller: _nipController,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.next,
+            maxLength: 18,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(18),
+            ],
+            style: inputStyle,
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              hintText: requiresNip
+                  ? 'Contoh: 198501012010011001'
+                  : 'Kosongkan jika belum memiliki NIP',
+              icon: Icons.pin_outlined,
+              isDark: isDark,
+            ).copyWith(
+              floatingLabelBehavior: FloatingLabelBehavior.never,
+              helperText: requiresNip
+                  ? 'Wajib 18 digit angka tanpa spasi untuk $_employmentStatus.'
+                  : 'Opsional untuk pegawai Non-ASN.',
+              helperStyle: TextStyle(
+                fontSize: 12.5,
+                color: isDark ? Colors.white60 : Colors.grey.shade600,
+              ),
+            ),
+            validator: (val) => EmployeeConstants.validateNip(
+              val,
+              employmentStatus: _employmentStatus,
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          _buildFieldLabel('Jabatan', isRequired: true, isDark: isDark),
+          DropdownButtonFormField<String>(
+            initialValue: _selectedPosition,
+            isExpanded: true,
+            dropdownColor: dropdownBg,
+            style: inputStyle,
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              icon: Icons.work_outline_rounded,
+              isDark: isDark,
+            ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+            items: EmployeeConstants.positions
+                .map(
+                  (pos) => DropdownMenuItem(
+                    value: pos,
+                    child: Text(pos, overflow: TextOverflow.ellipsis),
+                  ),
+                )
+                .toList(),
+            onChanged: (value) {
+              if (value != null) {
+                setState(() => _selectedPosition = value);
+              }
+            },
+          ),
+          if (_selectedPosition == 'Lainnya') ...[
+            const SizedBox(height: 12),
+            _buildFieldLabel('Sebutkan Nama Jabatan', isRequired: true, isDark: isDark),
+            TextFormField(
+              controller: _customPositionController,
+              textCapitalization: TextCapitalization.words,
+              style: inputStyle,
+              decoration: buildSoftGreenInputDecoration(
+                label: '',
+                hintText: 'Contoh: Pengendali Ekosistem Hutan',
+                icon: Icons.edit_note_rounded,
+                isDark: isDark,
+              ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+              validator: (val) {
+                if (_selectedPosition == 'Lainnya' &&
+                    (val == null || val.trim().isEmpty)) {
+                  return 'Mohon tuliskan nama jabatan Anda.';
+                }
+                return null;
+              },
+            ),
+          ],
+          const SizedBox(height: 16),
+
+          _buildFieldLabel('Unit Kerja / Wilayah Tugas', isRequired: true, isDark: isDark),
+          TextFormField(
+            controller: _workUnitController,
+            textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.next,
+            style: inputStyle,
+            decoration: buildSoftGreenInputDecoration(
+              label: '',
+              hintText: 'Contoh: CDK Wilayah Garut',
+              icon: Icons.location_city_outlined,
+              isDark: isDark,
+            ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+            validator: (val) {
+              if (val == null || val.trim().isEmpty) {
+                return 'Unit kerja / wilayah tugas wajib diisi.';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 20),
+
+          // Bagian kecil Data Pelengkap (Opsional)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF17211B) : const Color(0xFFF6FAF7),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isDark ? const Color(0xFF2E3D34) : const Color(0xFFDDEADF),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Data Pelengkap (Opsional)',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? const Color(0xFF81C784) : kDarkGreen,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Boleh dikosongkan sekarang dan dilengkapi nanti di halaman Profil.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: isDark ? Colors.white60 : Colors.grey.shade600,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _buildFieldLabel('Pangkat / Golongan', isRequired: false, isDark: isDark),
+                TextFormField(
+                  controller: _rankGradeController,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.done,
+                  style: inputStyle,
+                  onFieldSubmitted: (_) {
+                    if (!_isLoading && !_isGoogleLoading) _register();
+                  },
+                  decoration: buildSoftGreenInputDecoration(
+                    label: '',
+                    hintText: 'Contoh: Penata Muda / III/a',
+                    icon: Icons.military_tech_outlined,
+                    isDark: isDark,
+                  ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.never),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          Row(
+            children: [
+              Expanded(
+                flex: 2,
+                child: SizedBox(
+                  height: 54,
+                  child: OutlinedButton.icon(
+                    onPressed: _isLoading ? null : _backToStep1,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: isDark ? const Color(0xFF81C784) : kPrimaryGreen,
+                      side: BorderSide(
+                        color: isDark ? const Color(0xFF81C784) : kPrimaryGreen,
+                        width: 1.4,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                    label: const Text(
+                      'Kembali',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 3,
+                child: SizedBox(
+                  height: 54,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kPrimaryGreen,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: kPrimaryGreen.withValues(alpha: 0.6),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      elevation: 2,
+                    ),
+                    onPressed: (_isLoading || _isGoogleLoading) ? null : _register,
+                    icon: _isLoading
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.check_circle_outline_rounded, size: 22),
+                    label: Text(
+                      _isLoading ? 'Mendaftar...' : 'Daftar Akun',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -669,7 +1021,7 @@ class _RegisterPageState extends State<RegisterPage> {
   Widget _buildGoogleButton(bool isDark) {
     return SizedBox(
       width: double.infinity,
-      height: 56,
+      height: 52,
       child: OutlinedButton(
         onPressed: (_isLoading || _isGoogleLoading) ? null : _handleGoogleSignIn,
         style: OutlinedButton.styleFrom(
@@ -684,7 +1036,6 @@ class _RegisterPageState extends State<RegisterPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
-          elevation: 0,
         ),
         child: _isGoogleLoading
             ? Row(
@@ -700,11 +1051,11 @@ class _RegisterPageState extends State<RegisterPage> {
                   ),
                   const SizedBox(width: 12),
                   Text(
-                    'Menghubungkan Akun Google...',
+                    'Menghubungkan Google...',
                     style: TextStyle(
                       color: isDark ? const Color(0xFF81C784) : kPrimaryGreen,
                       fontWeight: FontWeight.bold,
-                      fontSize: 14.5,
+                      fontSize: 15,
                     ),
                   ),
                 ],
@@ -712,7 +1063,7 @@ class _RegisterPageState extends State<RegisterPage> {
             : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const GoogleLogoWidget(size: 24),
+                  const GoogleLogoWidget(size: 22),
                   const SizedBox(width: 12),
                   Text(
                     'Daftar dengan Google',
@@ -743,14 +1094,13 @@ class _RegisterPageState extends State<RegisterPage> {
         TextButton(
           onPressed: _isLoading ? null : () => Navigator.of(context).pop(),
           style: TextButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            minimumSize: Size.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
           ),
           child: Text(
             'Masuk',
             style: TextStyle(
-              fontSize: 15,
+              fontSize: 15.5,
               fontWeight: FontWeight.bold,
               color: isDark ? const Color(0xFF81C784) : kPrimaryGreen,
             ),

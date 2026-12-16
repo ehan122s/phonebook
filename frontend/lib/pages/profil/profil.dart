@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../constants/api_constants.dart';
+import '../../constants/employee_constants.dart';
 import '../../services/app_settings_service.dart';
 import '../../services/connectivity_service.dart';
 import '../../services/jadwal_service.dart';
@@ -17,13 +18,10 @@ import '../../services/notification_service.dart';
 import '../../services/offline_database.dart';
 import '../../services/sync_service.dart';
 import '../../widgets/logout_button.dart';
-import '../../widgets/profil/profile_account_settings.dart';
-import '../../widgets/profil/profile_activity_summary.dart';
-import '../../widgets/profil/profile_app_settings.dart';
-import '../../widgets/profil/profile_help_section.dart';
 import '../../widgets/profil/profile_identity_card.dart';
 import '../../widgets/profil/profile_info_section.dart';
-import '../../widgets/profil/profile_sync_status.dart';
+import 'edit_profil_page.dart';
+import 'settings_page.dart';
 
 import '../../services/token_storage_service.dart';
 class ProfilPage extends StatefulWidget {
@@ -46,12 +44,14 @@ class _ProfilPageState extends State<ProfilPage> {
   String _nama = _cachedProfile?['nama'] ?? '';
   String _email = _cachedProfile?['email'] ?? '';
   String _nip = _cachedProfile?['nip'] ?? '';
+  String _employmentStatus = _cachedProfile?['employment_status'] ?? 'Non-ASN';
   String _jabatan = _cachedProfile?['jabatan'] ?? 'Penyuluh Kehutanan';
-  final String _pangkat = 'Penata Muda / III/a';
-  final String _instansi = 'Dinas Kehutanan Provinsi Jawa Barat';
-  final String _unitKerja = 'Cabang Dinas Kehutanan Wilayah V Garut';
+  String _pangkat = _cachedProfile?['rank_grade'] ?? '';
+  final String _instansi = EmployeeConstants.parentAgency;
+  final String _unitKerja = EmployeeConstants.agencyName;
   String _wilayah = _cachedProfile?['wilayah'] ?? 'CDK Wilayah Garut';
   String _whatsapp = _cachedProfile?['whatsapp'] ?? '';
+  String _address = _cachedProfile?['address'] ?? '';
   String _avatar = _cachedProfile?['avatar'] ?? '';
   String _role = _cachedProfile?['role'] ?? 'user';
   String _status = 'Aktif';
@@ -139,9 +139,12 @@ class _ProfilPageState extends State<ProfilPage> {
       'email': _email,
       'nama': _nama,
       'nip': _nip,
+      'employment_status': _employmentStatus,
       'jabatan': _jabatan,
+      'rank_grade': _pangkat,
       'wilayah': _wilayah,
       'whatsapp': _whatsapp,
+      'address': _address,
       'avatar': _avatar,
       'role': _role,
       'loginMethod': _loginMethod,
@@ -210,6 +213,23 @@ class _ProfilPageState extends State<ProfilPage> {
       await prefs.remove('profil_whatsapp');
     }
 
+    final rawEmploymentStatus = (prefs.getString('profil_employment_status') ??
+            prefs.getString('employment_status') ??
+            '')
+        .trim();
+    final employmentStatus =
+        rawEmploymentStatus.isNotEmpty ? rawEmploymentStatus : 'Non-ASN';
+
+    final rawPangkat = (prefs.getString('profil_rank_grade') ??
+            prefs.getString('rank_grade') ??
+            '')
+        .trim();
+
+    final rawAddress = (prefs.getString('profil_address') ??
+            prefs.getString('address') ??
+            '')
+        .trim();
+
     final avatar =
         (prefs.getString('profil_avatar') ?? prefs.getString('avatar') ?? '')
             .trim();
@@ -221,9 +241,12 @@ class _ProfilPageState extends State<ProfilPage> {
       _email = email;
       _nama = name;
       _nip = nip;
+      _employmentStatus = employmentStatus;
+      _pangkat = rawPangkat;
       _jabatan = jabatan;
       _wilayah = wilayah;
       _whatsapp = whatsapp;
+      _address = rawAddress;
       _avatar = avatar;
       _role = role;
       _loginMethod = loginMethod;
@@ -279,6 +302,22 @@ class _ProfilPageState extends State<ProfilPage> {
         _avatar = u['avatar'].toString().trim();
         prefs.setString('avatar', _avatar);
         prefs.setString('profil_avatar', _avatar);
+      }
+      if (u['employment_status'] != null &&
+          u['employment_status'].toString().trim().isNotEmpty) {
+        _employmentStatus = u['employment_status'].toString().trim();
+        prefs.setString('employment_status', _employmentStatus);
+        prefs.setString('profil_employment_status', _employmentStatus);
+      }
+      if (u['rank_grade'] != null) {
+        _pangkat = u['rank_grade'].toString().trim();
+        prefs.setString('rank_grade', _pangkat);
+        prefs.setString('profil_rank_grade', _pangkat);
+      }
+      if (u['address'] != null) {
+        _address = u['address'].toString().trim();
+        prefs.setString('address', _address);
+        prefs.setString('profil_address', _address);
       }
       if (u['role'] != null && u['role'].toString().trim().isNotEmpty) {
         _role = u['role'].toString().trim();
@@ -559,7 +598,64 @@ class _ProfilPageState extends State<ProfilPage> {
     );
   }
 
+  Future<void> _openEditProfilePage() async {
+    final result = await Navigator.of(context).push<Map<String, String>>(
+      MaterialPageRoute(
+        builder: (_) => EditProfilPage(
+          nama: _nama,
+          email: _email,
+          nip: _nip,
+          employmentStatus: _employmentStatus,
+          jabatan: _jabatan,
+          wilayah: _wilayah,
+          rankGrade: _pangkat,
+          whatsapp: _whatsapp,
+          address: _address,
+          avatar: _avatar,
+        ),
+      ),
+    );
+    if (result != null && mounted) {
+      setState(() {
+        _nama = result['nama'] ?? _nama;
+        _whatsapp = result['whatsapp'] ?? _whatsapp;
+        _employmentStatus = result['employment_status'] ?? _employmentStatus;
+        _nip = result['nip'] ?? _nip;
+        _jabatan = result['jabatan'] ?? _jabatan;
+        _wilayah = result['wilayah'] ?? _wilayah;
+        _pangkat = result['rank_grade'] ?? _pangkat;
+        _address = result['address'] ?? _address;
+        _avatar = result['avatar'] ?? _avatar;
+      });
+      _syncMemoryCache();
+    }
+  }
+
+  void _openSettingsPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SettingsPage(
+          loginMethod: _loginMethod,
+          lastSyncTime: _lastSyncTime,
+          isSyncing: _isSyncing,
+          onEditProfile: () {
+            Navigator.of(context).pop();
+            _openEditProfilePage();
+          },
+          onChangePassword: _showChangePasswordDialog,
+          onSyncNow: _handleSyncNow,
+          onClearCache: _showClearCacheDialog,
+          onContactAdmin: _contactAdmin,
+          onAboutApp: _showAboutApp,
+          onLogout: _handleLogout,
+        ),
+      ),
+    );
+  }
+
   void _showEditProfileDialog() {
+    _openEditProfilePage();
+    return;
     final namaCtrl = TextEditingController(text: _nama);
     final waCtrl = TextEditingController(text: _whatsapp);
     final wilayahCtrl = TextEditingController(text: _wilayah);
@@ -3059,14 +3155,15 @@ class _ProfilPageState extends State<ProfilPage> {
                           ),
                         ),
                         IconButton(
-                          onPressed: _showEditProfileDialog,
-                          tooltip: 'Edit Profil',
+                          onPressed: _openSettingsPage,
+                          tooltip: 'Pengaturan',
                           style: IconButton.styleFrom(
+                            minimumSize: const Size(48, 48),
                             backgroundColor:
                                 Colors.white.withValues(alpha: 0.18),
                             foregroundColor: Colors.white,
                           ),
-                          icon: const Icon(Icons.edit_outlined, size: 20),
+                          icon: const Icon(Icons.settings_outlined, size: 22),
                         ),
                       ],
                     ),
@@ -3103,39 +3200,20 @@ class _ProfilPageState extends State<ProfilPage> {
                         nama: _nama,
                         jabatan: _jabatan,
                         nip: _nip,
+                        employmentStatus: _employmentStatus,
                         wilayah: _wilayah,
                         avatar: _avatar,
                         role: _role,
                         status: _status,
-                        onEditProfile: _showEditProfileDialog,
-                        onChangeAvatar: _handlePickAvatar,
+                        onEditProfile: _openEditProfilePage,
                       ),
                     const SizedBox(height: 16),
 
-                    // 2. STATUS KONEKSI & SINKRONISASI
-                    ProfileSyncStatus(
-                      isOnline: _isOnline,
-                      isSyncing: _isSyncing,
-                      pendingCount: _totalPendingSync,
-                      lastSyncTime: _lastSyncTime,
-                      onSyncNow: _handleSyncNow,
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 3. RINGKASAN AKTIVITAS PENGGUNA
-                    ProfileActivitySummary(
-                      totalLaporan: _totalLaporan,
-                      totalJadwal: _totalJadwal,
-                      totalMateri: _totalMateri,
-                      totalPendingSync: _totalPendingSync,
-                      onSyncTap: _handleSyncNow,
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 4. INFORMASI KEPEGAWAIAN
+                    // 2. DUA KARTU DETAIL: IDENTITAS KEPEGAWAIAN & KONTAK AKUN
                     ProfileInfoSection(
                       nama: _nama,
                       nip: _nip,
+                      employmentStatus: _employmentStatus,
                       jabatan: _jabatan,
                       pangkat: _pangkat,
                       instansi: _instansi,
@@ -3143,85 +3221,84 @@ class _ProfilPageState extends State<ProfilPage> {
                       wilayah: _wilayah,
                       email: _email,
                       whatsapp: _whatsapp,
+                      address: _address,
                     ),
                     const SizedBox(height: 16),
 
-                    // 5. PENGATURAN AKUN
-                    ProfileAccountSettings(
-                      loginMethod: _loginMethod,
-                      onEditProfile: _showEditProfileDialog,
-                      onChangePassword: _showChangePasswordDialog,
-                      onManagePhoto: _handlePickAvatar,
-                      onSecurityInfo: _showSecurityInfoDialog,
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 6. PENGATURAN APLIKASI (Tema Light/Dark & Ukuran Teks)
-                    ProfileAppSettings(
-                      currentTheme: _currentTheme,
-                      textScale: _textScale,
-                      storageUsage: _storageUsage,
-                      onChangeTheme: _updateTheme,
-                      onChangeTextScale: _updateTextScale,
-                      onClearCache: _showClearCacheDialog,
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 7. BANTUAN, LAPORAN BUG KE TIM IT (DC) & PUSAT INFORMASI
-                    ProfileHelpSection(
-                      onUserGuide: _showUserGuide,
-                      onFaq: _showFaqDialog,
-                      onContactAdmin: _contactAdmin,
-                      onReportIssue: _showReportIssueDialog,
-                      onTicketStatus: _showTicketStatusDialog,
-                      onPrivacyPolicy: _showPrivacyPolicy,
-                      onAboutApp: _showAboutApp,
-                    ),
-                    const SizedBox(height: 22),
-
-                    // 8. TOMBOL LOGOUT
+                    // 3. TOMBOL MENU PENGATURAN
                     SizedBox(
                       width: double.infinity,
-                      height: 50,
+                      height: 52,
                       child: OutlinedButton.icon(
-                        onPressed: _handleLogout,
-                        icon: const Icon(Icons.logout_rounded, size: 20),
-                        label: const Text(
-                          'Keluar dari Akun',
+                        onPressed: _openSettingsPage,
+                        icon: Icon(
+                          Icons.settings_outlined,
+                          size: 22,
+                          color: isDark
+                              ? const Color(0xFF81C784)
+                              : const Color(0xFF285C2E),
+                        ),
+                        label: Text(
+                          'Buka Pengaturan Akun & Aplikasi',
                           style: TextStyle(
-                            fontSize: 15,
+                            fontSize: 15.5,
                             fontWeight: FontWeight.bold,
-                            letterSpacing: 0.3,
+                            color: isDark
+                                ? const Color(0xFF81C784)
+                                : const Color(0xFF285C2E),
                           ),
                         ),
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: isDark
-                              ? const Color(0xFFEF9A9A)
-                              : const Color(0xFFD32F2F),
+                          backgroundColor: isDark
+                              ? const Color(0xFF1E2822)
+                              : Colors.white,
                           side: BorderSide(
                             color: isDark
-                                ? const Color(0xFF5C2D32)
-                                : const Color(0xFFEF9A9A),
-                            width: 1.5,
+                                ? const Color(0xFF2E3D34)
+                                : const Color(0xFFC8DEC9),
+                            width: 1.4,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),
-                          backgroundColor: isDark
-                              ? const Color(0xFF3C1F22)
-                              : const Color(0xFFFFF5F5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // 4. TOMBOL LOGOUT (Minta konfirmasi sebelum keluar)
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: ElevatedButton.icon(
+                        onPressed: _handleLogout,
+                        icon: const Icon(Icons.logout_rounded, size: 22),
+                        label: const Text(
+                          'Keluar dari Akun',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFD32F2F),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(height: 24),
 
-                    // 9. FOOTER APLIKASI
+                    // 5. FOOTER APLIKASI
                     Column(
                       children: [
                         Text(
-                          'Phonebook CDK Wilayah V Garut',
+                          EmployeeConstants.appName,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.bold,
                             color: isDark
                                 ? const Color(0xFF81C784)
@@ -3230,9 +3307,10 @@ class _ProfilPageState extends State<ProfilPage> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Dinas Kehutanan Provinsi Jawa Barat • Versi 1.0.0 (Build 1)',
+                          '${EmployeeConstants.parentAgency} • Versi ${EmployeeConstants.appVersion}',
+                          textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 11.5,
                             color:
                                 isDark ? Colors.white60 : Colors.grey.shade600,
                           ),
