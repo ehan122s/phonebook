@@ -9,6 +9,7 @@ import '../services/google_auth_service.dart';
 import '../services/laporan_service.dart';
 import '../services/notification_service.dart';
 import '../services/token_storage_service.dart';
+import 'motion_ui.dart';
 
 class LogoutButton extends StatelessWidget {
   final VoidCallback? onLoggedOut;
@@ -24,8 +25,9 @@ class LogoutButton extends StatelessWidget {
     final primaryDark = isDark ? Colors.white : const Color(0xFF1E2923);
     final subColor = isDark ? Colors.white70 : Colors.grey.shade600;
 
-    final result = await showDialog<bool>(
+    final result = await showMotionDialog<bool>(
       context: context,
+      originContext: context,
       barrierDismissible: true,
       builder: (ctx) => AlertDialog(
         backgroundColor: isDark ? const Color(0xFF1E2822) : Colors.white,
@@ -69,34 +71,38 @@ class LogoutButton extends StatelessWidget {
         ),
         actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         actions: [
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: primaryDark,
-              side: BorderSide(
-                color: isDark ? Colors.white24 : Colors.grey.shade300,
+          MotionPressable(
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: primaryDark,
+                side: BorderSide(
+                  color: isDark ? Colors.white24 : Colors.grey.shade300,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Batal'),
             ),
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Batal'),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFC62828),
-              foregroundColor: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+          MotionPressable(
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFC62828),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text(
-              'Ya, Logout',
-              style: TextStyle(fontWeight: FontWeight.bold),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text(
+                'Ya, Logout',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
           ),
         ],

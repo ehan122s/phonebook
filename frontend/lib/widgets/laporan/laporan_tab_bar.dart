@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../constants/laporan_constants.dart';
+import '../motion_ui.dart';
 
 /// Custom segmented tab bar for switching between History and Templates.
 class LaporanTabBar extends StatelessWidget {
@@ -67,11 +68,15 @@ class _TabButton extends StatelessWidget {
     final activeBg = isDark ? const Color(0xFF26352B) : Colors.white;
     final activeColor = isDark ? const Color(0xFF81C784) : LaporanColors.primary;
     final inactiveColor = isDark ? Colors.white60 : Colors.grey.shade600;
+    final duration = MotionSpec.reduceMotion(context)
+        ? Duration.zero
+        : MotionSpec.fast;
 
-    return GestureDetector(
+    return MotionPressable(
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
+        duration: duration,
+        curve: MotionSpec.easeOut,
         padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 8),
         decoration: BoxDecoration(
           color: isActive ? activeBg : Colors.transparent,
@@ -89,21 +94,29 @@ class _TabButton extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              icon,
-              size: 19,
-              color: isActive ? activeColor : inactiveColor,
+            AnimatedScale(
+              scale: isActive ? 1.06 : 1.0,
+              duration: duration,
+              curve: MotionSpec.easeOut,
+              child: Icon(
+                icon,
+                size: 19,
+                color: isActive ? activeColor : inactiveColor,
+              ),
             ),
             const SizedBox(width: 7),
             Flexible(
-              child: Text(
-                title,
-                overflow: TextOverflow.ellipsis,
+              child: AnimatedDefaultTextStyle(
+                duration: duration,
+                curve: MotionSpec.easeOut,
                 style: TextStyle(
                   fontSize: 13,
-                  fontWeight:
-                      isActive ? FontWeight.bold : FontWeight.w500,
+                  fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
                   color: isActive ? activeColor : inactiveColor,
+                ),
+                child: Text(
+                  title,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),

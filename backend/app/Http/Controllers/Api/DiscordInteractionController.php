@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AppUpdate;
 use App\Models\BugReport;
+use App\Models\BugReportHistory;
 use App\Services\DiscordAppUpdateService;
 use App\Services\DiscordTicketService;
 use App\Services\TicketNotificationService;
@@ -59,16 +60,18 @@ class DiscordInteractionController extends Controller
         // Identifikasi Pengguna / Developer Discord (bisa di payload.user atau payload.member.user)
         $user = $payload['user'] ?? ($payload['member']['user'] ?? []);
         $member = $payload['member'] ?? [];
+        $memberRoles = is_array($member['roles'] ?? null) ? $member['roles'] : [];
         $devId = (string) ($user['id'] ?? ($member['user']['id'] ?? ''));
         $devUsername = $user['global_name'] ?? ($user['username'] ?? ($member['nick'] ?? 'Developer'));
         $devTag = "@{$devUsername} ({$devId})";
 
-        // Periksa izin Developer
-        if (!DiscordTicketService::isDeveloperAuthorized($devId)) {
+        // Periksa izin Role Developer berdasarkan Discord Role ID
+        if (!DiscordTicketService::isDeveloperAuthorized($devId, $memberRoles)) {
+            Log::warning("DiscordInteraction [UNAUTHORIZED]: User {$devTag} tanpa role Developer mencoba interaksi.");
             return response()->json([
                 'type' => 4, // CHANNEL_MESSAGE_WITH_SOURCE
                 'data' => [
-                    'content' => '⚠️ Anda tidak memiliki izin untuk mengelola tiket laporan Phonebook.',
+                    'content' => '⚠️ Akses ditolak. Hanya anggota dengan Role Developer yang dapat mengelola laporan bug.',
                     'flags' => 64, // EPHEMERAL
                 ],
             ]);
@@ -93,16 +96,16 @@ class DiscordInteractionController extends Controller
             }
         }
 
-        // TYPE 3: MESSAGE_COMPONENT (Klik Tombol ACC, TOLAK, SELESAI, atau Tombol Update)
+        // TYPE 3: MESSAGE_COMPONENT (Klik Tombol Terima, Tolak, Sedang Dikerjakan, Selesai, atau Tombol Update)
         if ($type === 3) {
             $customId = $payload['data']['custom_id'] ?? '';
-            return $this->handleComponentInteraction($customId, $devTag);
+            return $this->handleComponentInteraction($customId, $devTag, $devId);
         }
 
-        // TYPE 5: MODAL_SUBMIT (Submit Alasan Penolakan, Penyelesaian, atau Pengumuman Update)
+        // TYPE 5: MODAL_SUBMIT (Submit Reason Developer atau Pengumuman Update)
         if ($type === 5) {
             $customId = $payload['data']['custom_id'] ?? '';
-            return $this->handleModalSubmitInteraction($customId, $payload['data'] ?? [], $devTag);
+            return $this->handleModalSubmitInteraction($customId, $payload['data'] ?? [], $devTag, $devId);
         }
 
         return response()->json([
@@ -115,39 +118,33 @@ class DiscordInteractionController extends Controller
     }
 
     /**
-     * Menangani interaksi klik tombol Discord (ACC, TOLAK, SELESAI).
+     * Menangani interaksi klik tombol Discord (Terima, Tolak, Sedang Dikerjakan, Selesaikan).
+     * Setiap tombol membuka Discord Modal yang mewajibkan developer mengisi reason.
      */
-    private function handleComponentInteraction(string $customId, string $devTag)
+    private function handleComponentInteraction(string $customId, string $devTag, string $devId = '')
     {
-        // 1. ACC LAPORAN
+        // 1. TERIMA LAPORAN -> Buka Modal dengan Reason Wajib
         if (str_starts_with($customId, 'ticket_acc_')) {
             $ticketId = substr($customId, strlen('ticket_acc_'));
-            return $this->processTicketAction($ticketId, 'acc', null, $devTag);
-        }
 
-        // 2. TOLAK LAPORAN -> Langsung buka Modal Form secara instan (0ms) untuk mencegah Discord interaction timeout
-        if (str_starts_with($customId, 'ticket_tolak_')) {
-            $ticketId = substr($customId, strlen('ticket_tolak_'));
-
-            // Kembalikan Discord Modal Dialog (Type 9) langsung tanpa menunggu query database
             return response()->json([
                 'type' => 9, // MODAL
                 'data' => [
-                    'custom_id' => "modal_tolak_{$ticketId}",
-                    'title' => 'Alasan Penolakan Tiket',
+                    'custom_id' => "modal_acc_{$ticketId}",
+                    'title' => 'Terima Laporan Bug',
                     'components' => [
                         [
-                            'type' => 1, // ACTION_ROW
+                            'type' => 1,
                             'components' => [
                                 [
-                                    'type' => 4, // TEXT_INPUT
-                                    'custom_id' => 'rejection_reason',
-                                    'label' => 'Jelaskan alasan penolakan laporan:',
-                                    'style' => 2, // PARAGRAPH
+                                    'type' => 4,
+                                    'custom_id' => 'accept_reason',
+                                    'label' => 'Reason (Alasan Menerima Laporan):',
+                                    'style' => 2,
                                     'min_length' => 5,
                                     'max_length' => 1000,
                                     'required' => true,
-                                    'placeholder' => 'Contoh: Kendala tidak dapat direproduksi atau fitur sudah diperbarui di versi terbaru.',
+                                    'placeholder' => 'Contoh: Laporan valid, bug berhasil ditemukan dan akan segera diperbaiki.',
                                 ],
                             ],
                         ],
@@ -156,29 +153,88 @@ class DiscordInteractionController extends Controller
             ]);
         }
 
-        // 3. SELESAIKAN TIKET -> Langsung buka Modal Form secara instan (0ms) untuk mencegah Discord interaction timeout
+        // 2. SEDANG DIKERJAKAN -> Buka Modal dengan Reason Wajib
+        if (str_starts_with($customId, 'ticket_progress_')) {
+            $ticketId = substr($customId, strlen('ticket_progress_'));
+
+            return response()->json([
+                'type' => 9, // MODAL
+                'data' => [
+                    'custom_id' => "modal_progress_{$ticketId}",
+                    'title' => 'Proses Perbaikan Bug',
+                    'components' => [
+                        [
+                            'type' => 1,
+                            'components' => [
+                                [
+                                    'type' => 4,
+                                    'custom_id' => 'progress_reason',
+                                    'label' => 'Catatan Pengerjaan (Wajib):',
+                                    'style' => 2,
+                                    'min_length' => 5,
+                                    'max_length' => 1000,
+                                    'required' => true,
+                                    'placeholder' => 'Contoh: Sedang memperbaiki proses penyimpanan kontak.',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        // 3. TOLAK LAPORAN -> Buka Modal dengan Reason Wajib
+        if (str_starts_with($customId, 'ticket_tolak_')) {
+            $ticketId = substr($customId, strlen('ticket_tolak_'));
+
+            return response()->json([
+                'type' => 9, // MODAL
+                'data' => [
+                    'custom_id' => "modal_tolak_{$ticketId}",
+                    'title' => 'Tolak Laporan Bug',
+                    'components' => [
+                        [
+                            'type' => 1,
+                            'components' => [
+                                [
+                                    'type' => 4,
+                                    'custom_id' => 'rejection_reason',
+                                    'label' => 'Reason (Alasan Penolakan Wajib):',
+                                    'style' => 2,
+                                    'min_length' => 5,
+                                    'max_length' => 1000,
+                                    'required' => true,
+                                    'placeholder' => 'Contoh: Masalah tidak dapat direproduksi. Mohon kirim langkah yang lebih lengkap.',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        // 4. SELESAIKAN LAPORAN -> Buka Modal dengan Catatan Penyelesaian Wajib
         if (str_starts_with($customId, 'ticket_selesai_')) {
             $ticketId = substr($customId, strlen('ticket_selesai_'));
 
-            // Kembalikan Discord Modal Dialog (Type 9) langsung tanpa menunggu query database
             return response()->json([
                 'type' => 9, // MODAL
                 'data' => [
                     'custom_id' => "modal_selesai_{$ticketId}",
-                    'title' => 'Selesaikan Tiket Laporan',
+                    'title' => 'Catatan Penyelesaian Bug',
                     'components' => [
                         [
-                            'type' => 1, // ACTION_ROW
+                            'type' => 1,
                             'components' => [
                                 [
-                                    'type' => 4, // TEXT_INPUT
+                                    'type' => 4,
                                     'custom_id' => 'resolution_reason',
-                                    'label' => 'Alasan / Penjelasan Penyelesaian:',
-                                    'style' => 2, // PARAGRAPH
+                                    'label' => 'Catatan Penyelesaian (Hasil Perbaikan):',
+                                    'style' => 2,
                                     'min_length' => 5,
                                     'max_length' => 1000,
                                     'required' => true,
-                                    'placeholder' => 'Contoh: Masalah gagal mengunduh laporan telah diperbaiki. Silakan perbarui aplikasi dan coba kembali.',
+                                    'placeholder' => 'Contoh: Bug berhasil diperbaiki pada versi aplikasi terbaru.',
                                 ],
                             ],
                         ],
@@ -260,53 +316,81 @@ class DiscordInteractionController extends Controller
         ]);
     }
 
-    /**
-     * Menangani modal submit alasan penolakan dan penyelesaian tiket dari Discord.
-     */
-    private function handleModalSubmitInteraction(string $customId, array $data, string $devTag)
+    private function extractModalField(array $data, string $fieldId): string
     {
-        if (str_starts_with($customId, 'modal_tolak_')) {
-            $ticketId = substr($customId, strlen('modal_tolak_'));
-
-            $reason = '';
-            foreach ($data['components'] ?? [] as $row) {
-                foreach ($row['components'] ?? [] as $field) {
-                    if (($field['custom_id'] ?? '') === 'rejection_reason') {
-                        $reason = trim($field['value'] ?? '');
-                    }
+        foreach ($data['components'] ?? [] as $row) {
+            foreach ($row['components'] ?? [] as $field) {
+                if (($field['custom_id'] ?? '') === $fieldId) {
+                    return trim((string) ($field['value'] ?? ''));
                 }
             }
-
-            if (empty($reason)) {
-                $reason = 'Laporan ditolak oleh developer.';
-            }
-
-            return $this->processTicketAction($ticketId, 'tolak', $reason, $devTag);
         }
+        return '';
+    }
 
-        if (str_starts_with($customId, 'modal_selesai_')) {
-            $ticketId = substr($customId, strlen('modal_selesai_'));
-
-            $reason = '';
-            foreach ($data['components'] ?? [] as $row) {
-                foreach ($row['components'] ?? [] as $field) {
-                    if (($field['custom_id'] ?? '') === 'resolution_reason') {
-                        $reason = trim($field['value'] ?? '');
-                    }
-                }
-            }
-
-            if (empty($reason)) {
+    /**
+     * Menangani modal submit reason developer (Terima, Sedang Dikerjakan, Tolak, Selesai) dan update aplikasi.
+     */
+    private function handleModalSubmitInteraction(string $customId, array $data, string $devTag, string $devId = '')
+    {
+        if (str_starts_with($customId, 'modal_acc_')) {
+            $ticketId = substr($customId, strlen('modal_acc_'));
+            $reason = $this->extractModalField($data, 'accept_reason');
+            if ($reason === '') {
                 return response()->json([
                     'type' => 4,
                     'data' => [
-                        'content' => '⚠️ Alasan / penjelasan penyelesaian tiket wajib diisi.',
+                        'content' => '⚠️ Reason penerimaan laporan wajib diisi.',
                         'flags' => 64,
                     ],
                 ]);
             }
+            return $this->processTicketAction($ticketId, 'acc', $reason, $devTag, $devId);
+        }
 
-            return $this->processTicketAction($ticketId, 'selesai', $reason, $devTag);
+        if (str_starts_with($customId, 'modal_progress_')) {
+            $ticketId = substr($customId, strlen('modal_progress_'));
+            $reason = $this->extractModalField($data, 'progress_reason');
+            if ($reason === '') {
+                return response()->json([
+                    'type' => 4,
+                    'data' => [
+                        'content' => '⚠️ Catatan pengerjaan wajib diisi.',
+                        'flags' => 64,
+                    ],
+                ]);
+            }
+            return $this->processTicketAction($ticketId, 'progress', $reason, $devTag, $devId);
+        }
+
+        if (str_starts_with($customId, 'modal_tolak_')) {
+            $ticketId = substr($customId, strlen('modal_tolak_'));
+            $reason = $this->extractModalField($data, 'rejection_reason');
+            if ($reason === '') {
+                return response()->json([
+                    'type' => 4,
+                    'data' => [
+                        'content' => '⚠️ Alasan penolakan wajib diisi.',
+                        'flags' => 64,
+                    ],
+                ]);
+            }
+            return $this->processTicketAction($ticketId, 'tolak', $reason, $devTag, $devId);
+        }
+
+        if (str_starts_with($customId, 'modal_selesai_')) {
+            $ticketId = substr($customId, strlen('modal_selesai_'));
+            $reason = $this->extractModalField($data, 'resolution_reason');
+            if ($reason === '') {
+                return response()->json([
+                    'type' => 4,
+                    'data' => [
+                        'content' => '⚠️ Catatan penyelesaian wajib diisi.',
+                        'flags' => 64,
+                    ],
+                ]);
+            }
+            return $this->processTicketAction($ticketId, 'selesai', $reason, $devTag, $devId);
         }
 
         // 3. SUBMIT PENGUMUMAN UPDATE APLIKASI
@@ -389,135 +473,147 @@ class DiscordInteractionController extends Controller
     }
 
     /**
-     * Memproses perubahan status tiket dan mengirimkan notifikasi WhatsApp secara cepat, aman & idempoten.
+     * Memproses perubahan status tiket secara atomik (DB::transaction + lockForUpdate),
+     * mencatat riwayat status, audit log, memperbarui embed Discord, dan mengirim notifikasi ke pelapor.
      */
-    public function processTicketAction($ticketId, string $action, ?string $reason = null, ?string $developerName = null)
+    public function processTicketAction($ticketId, string $action, ?string $reason = null, ?string $developerName = null, ?string $developerId = null)
     {
+        $startedAt = microtime(true);
         $devTag = $developerName ?: 'Developer Phonebook';
+        $devId = trim((string) ($developerId ?? ''));
+        $cleanReason = trim((string) ($reason ?? ''));
 
-        $ticket = self::findTicket($ticketId);
-        if (!$ticket) {
+        $txResult = DB::transaction(function () use ($ticketId, $action, $cleanReason, $devTag, $devId) {
+            $ticket = self::findTicket($ticketId, true);
+            if (!$ticket) {
+                return ['error' => 'not_found'];
+            }
+
+            $prevStatus = (string) ($ticket->status ?: 'PENDING');
+            $statusUpper = strtoupper($prevStatus);
+            $now = Carbon::now('Asia/Jakarta');
+
+            // Cegah developer lain mengambil laporan yang sudah ditangani secara aktif
+            if (
+                $devId !== '' &&
+                !empty($ticket->developer_id) &&
+                trim((string) $ticket->developer_id) !== $devId &&
+                in_array($statusUpper, ['DITERIMA', 'SEDANG DIKERJAKAN', 'SEDANG DIPROSES'], true)
+            ) {
+                return [
+                    'error' => 'locked_by_other',
+                    'handled_by' => $ticket->handled_by ?: $ticket->developer_id,
+                    'ticket' => $ticket,
+                ];
+            }
+
+            if (in_array($statusUpper, ['DITOLAK', 'SELESAI'], true)) {
+                return [
+                    'error' => 'already_closed',
+                    'ticket' => $ticket,
+                ];
+            }
+
+            $newStatus = match ($action) {
+                'acc' => 'DITERIMA',
+                'progress' => 'SEDANG DIKERJAKAN',
+                'tolak' => 'DITOLAK',
+                'selesai' => 'SELESAI',
+                default => null,
+            };
+
+            if ($newStatus === null) {
+                return ['error' => 'unknown_action', 'ticket' => $ticket];
+            }
+
+            if ($statusUpper === $newStatus) {
+                return ['error' => 'duplicate_status', 'ticket' => $ticket];
+            }
+
+            $ticket->status = $newStatus;
+            $ticket->handled_by = $devTag;
+            if ($devId !== '') {
+                $ticket->developer_id = $devId;
+            }
+            if ($cleanReason !== '') {
+                $ticket->developer_reason = $cleanReason;
+            }
+
+            if ($action === 'acc') {
+                $ticket->approved_at = $now;
+                $ticket->accepted_at = $now;
+            } elseif ($action === 'progress') {
+                $ticket->in_progress_at = $now;
+            } elseif ($action === 'tolak') {
+                $ticket->rejection_reason = $cleanReason ?: 'Laporan ditolak oleh developer.';
+                $ticket->rejected_at = $now;
+            } elseif ($action === 'selesai') {
+                $ticket->resolution_reason = $cleanReason ?: 'Bug berhasil diperbaiki.';
+                $ticket->resolved_at = $now;
+            }
+
+            $ticket->save();
+
+            BugReportHistory::create([
+                'bug_report_id' => $ticket->id,
+                'from_status' => $prevStatus,
+                'to_status' => $newStatus,
+                'action' => $action,
+                'reason' => $cleanReason !== '' ? $cleanReason : $ticket->developer_reason,
+                'developer_id' => $devId !== '' ? $devId : ($ticket->developer_id ?: null),
+                'developer_name' => $devTag,
+                'created_at' => $now,
+            ]);
+
+            Log::info("BugReport [AUDIT]: Tiket #{$ticket->ticket_code} diubah {$prevStatus} -> {$newStatus} oleh {$devTag}");
+
+            $ticket->load('histories');
+            return ['ticket' => $ticket];
+        });
+
+        if (!empty($txResult['error'])) {
+            $err = $txResult['error'];
+            if ($err === 'not_found') {
+                return response()->json([
+                    'type' => 4,
+                    'data' => [
+                        'content' => "⚠️ Tiket laporan ID {$ticketId} tidak ditemukan di sistem database.",
+                        'flags' => 64,
+                    ],
+                ], 404);
+            }
+            $t = $txResult['ticket'] ?? null;
+            $code = $t?->ticket_code ?? $ticketId;
+            $msg = match ($err) {
+                'locked_by_other' => "⚠️ Tiket {$code} sedang ditangani oleh {$txResult['handled_by']}.",
+                'already_closed' => "ℹ️ Tiket {$code} sudah ditutup dengan status {$t?->status}.",
+                'duplicate_status' => "ℹ️ Tiket {$code} sudah berstatus {$t?->status}.",
+                default => 'Aksi tiket tidak dikenali.',
+            };
             return response()->json([
                 'type' => 4,
-                'data' => [
-                    'content' => "⚠️ Tiket laporan ID {$ticketId} tidak ditemukan di sistem database.",
-                    'flags' => 64,
-                ],
-            ], 404);
-        }
-
-        $statusUpper = strtoupper($ticket->status ?: 'MENUNGGU PERSETUJUAN');
-
-        // 1. Aksi ACC LAPORAN
-        if ($action === 'acc') {
-            if ($statusUpper === 'DITERIMA') {
-                return response()->json([
-                    'type' => 4,
-                    'data' => [
-                        'content' => "ℹ️ Tiket {$ticket->ticket_code} sudah disetujui sebelumnya oleh {$ticket->handled_by}.",
-                        'flags' => 64,
-                    ],
-                ]);
-            }
-            if ($statusUpper === 'SELESAI') {
-                return response()->json([
-                    'type' => 4,
-                    'data' => [
-                        'content' => "ℹ️ Tiket {$ticket->ticket_code} sudah berstatus SELESAI.",
-                        'flags' => 64,
-                    ],
-                ]);
-            }
-
-            $ticket->status = 'DITERIMA';
-            $ticket->handled_by = $devTag;
-            $ticket->approved_at = Carbon::now('Asia/Jakarta');
-            $ticket->accepted_at = Carbon::now('Asia/Jakarta');
-            $ticket->save();
-
-            // Catat notifikasi aplikasi user di PostgreSQL Supabase
-            TicketNotificationService::createAppNotification($ticket, 'acc');
-
-            // Kirim notifikasi WhatsApp otomatis via Fonnte (timeout 3s aman)
-            TicketNotificationService::sendWhatsAppUpdate($ticket, 'acc');
-
-            return response()->json([
-                'type' => 7, // UPDATE_MESSAGE
-                'data' => [
-                    'embeds' => [DiscordTicketService::buildEmbed($ticket)],
-                    'components' => DiscordTicketService::buildComponents($ticket),
-                ],
+                'data' => ['content' => $msg, 'flags' => 64],
             ]);
         }
 
-        // 2. Aksi TOLAK LAPORAN
-        if ($action === 'tolak') {
-            if ($statusUpper === 'DITOLAK') {
-                return response()->json([
-                    'type' => 4,
-                    'data' => [
-                        'content' => "ℹ️ Tiket {$ticket->ticket_code} sudah ditolak sebelumnya.",
-                        'flags' => 64,
-                    ],
-                ]);
-            }
+        /** @var BugReport $ticket */
+        $ticket = $txResult['ticket'];
 
-            $ticket->status = 'DITOLAK';
-            $ticket->handled_by = $devTag;
-            $ticket->rejection_reason = $reason ?: 'Laporan belum dapat diproses.';
-            $ticket->save();
+        TicketNotificationService::createAppNotification($ticket, $action, $cleanReason ?: null);
 
-            // Catat notifikasi aplikasi user di PostgreSQL Supabase
-            TicketNotificationService::createAppNotification($ticket, 'tolak', $reason);
-
-            // Kirim notifikasi WhatsApp otomatis via Fonnte
-            TicketNotificationService::sendWhatsAppUpdate($ticket, 'tolak', $reason);
-
-            return response()->json([
-                'type' => 7, // UPDATE_MESSAGE
-                'data' => [
-                    'embeds' => [DiscordTicketService::buildEmbed($ticket)],
-                    'components' => DiscordTicketService::buildComponents($ticket),
-                ],
-            ]);
-        }
-
-        // 3. Aksi SELESAI DIPROSES
-        if ($action === 'selesai') {
-            if ($statusUpper === 'SELESAI') {
-                return response()->json([
-                    'type' => 4,
-                    'data' => [
-                        'content' => "ℹ️ Tiket {$ticket->ticket_code} sudah ditandai SELESAI sebelumnya.",
-                        'flags' => 64,
-                    ],
-                ]);
-            }
-
-            $ticket->status = 'SELESAI';
-            $ticket->handled_by = $devTag;
-            $ticket->resolution_reason = $reason ?: 'Masalah telah diselesaikan oleh tim developer.';
-            $ticket->resolved_at = Carbon::now('Asia/Jakarta');
-            $ticket->save();
-
-            // Catat notifikasi aplikasi user di PostgreSQL Supabase lengkap dengan reason developer
-            TicketNotificationService::createAppNotification($ticket, 'selesai', $reason);
-
-            // Kirim notifikasi WhatsApp otomatis via Fonnte
-            TicketNotificationService::sendWhatsAppUpdate($ticket, 'selesai', $reason);
-
-            return response()->json([
-                'type' => 7, // UPDATE_MESSAGE
-                'data' => [
-                    'embeds' => [DiscordTicketService::buildEmbed($ticket)],
-                    'components' => DiscordTicketService::buildComponents($ticket),
-                ],
-            ]);
+        // Hanya kirim WhatsApp jika pelapor punya nomor WA dan waktu eksekusi masih di bawah 1.6 detik
+        // agar Discord Interaction tidak melewati batas timeout 3 detik.
+        $elapsed = microtime(true) - $startedAt;
+        if (!empty($ticket->reporter_phone) && $elapsed < 1.6) {
+            TicketNotificationService::sendWhatsAppUpdate($ticket, $action, $cleanReason ?: null);
         }
 
         return response()->json([
-            'type' => 4,
-            'data' => ['content' => 'Aksi tiket tidak dikenali.', 'flags' => 64],
+            'type' => 7, // UPDATE_MESSAGE
+            'data' => [
+                'embeds' => [DiscordTicketService::buildEmbed($ticket)],
+                'components' => DiscordTicketService::buildComponents($ticket),
+            ],
         ]);
     }
 

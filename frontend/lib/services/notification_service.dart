@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../constants/api_constants.dart';
 import '../constants/jadwal_constants.dart';
@@ -49,6 +50,7 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, String> _scheduledSignaturesById = {};
 
   Timer? _periodicCheckTimer;
+  RealtimeChannel? _realtimeChannel;
   bool _initialized = false;
   DateTime? _lastClearedAt;
 
@@ -73,6 +75,7 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
 
     await _loadTriggeredSignatures();
     await loadNotifications();
+    await _subscribeRealtimeNotifications();
     await requestAndroidPermission();
     await syncScheduledRemindersFromStorage();
 
@@ -1157,6 +1160,41 @@ class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
           'notificationId': (id.hashCode.abs() % 90000) + 10000,
         });
       } catch (_) {}
+    }
+  }
+
+  /// Mendengarkan perubahan realtime pada tabel `app_notifications` via Supabase Realtime
+  /// agar notifikasi perubahan status bug report dari developer langsung masuk.
+  Future<void> _subscribeRealtimeNotifications() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userId = (prefs.get('user_id') ?? '').toString().trim();
+      if (userId.isEmpty) return;
+
+      final client = Supabase.instance.client;
+      if (_realtimeChannel != null) {
+        await client.removeChannel(_realtimeChannel!);
+        _realtimeChannel = null;
+      }
+
+      _realtimeChannel = client
+          .channel('app_notifications_user_$userId')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'app_notifications',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: userId,
+            ),
+            callback: (payload) {
+              loadNotifications();
+            },
+          )
+          .subscribe();
+    } catch (_) {
+      // Abaikan jika Supabase belum terinisialisasi (mis. mode test / offline)
     }
   }
 }

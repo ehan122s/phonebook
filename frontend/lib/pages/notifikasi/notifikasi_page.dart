@@ -16,9 +16,11 @@ import 'package:flutter/material.dart';
 
 import '../../constants/jadwal_constants.dart';
 import '../../services/notification_service.dart';
+import '../../widgets/motion_ui.dart';
 import '../jadwal/jadwal.dart';
 import '../laporan/laporan.dart';
 import '../materi/materi.dart';
+import '../profil/bug_report_page.dart';
 
 class NotificationPage extends StatefulWidget {
   final VoidCallback? onBack;
@@ -209,7 +211,30 @@ class _NotificationPageState extends State<NotificationPage> {
       return;
     }
 
-    // 4. Notifikasi lainnya (Bug report, sinkronisasi, info sistem) -> tampilkan dialog rincian
+    // 4. Notifikasi Bug Report -> buka BugReportPage tab "Laporan Saya" & detail tiket
+    if (type == 'laporan_masalah' ||
+        meta['ticket_id'] != null ||
+        meta['ticket_code'] != null ||
+        refId.startsWith('ticket_')) {
+      final ticketId = meta['ticket_id']?.toString().trim();
+      final ticketCode = meta['ticket_code']?.toString().trim();
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => BugReportPage(
+            initialTab: 1,
+            initialReportId: (ticketId != null && ticketId.isNotEmpty)
+                ? ticketId
+                : null,
+            initialReportCode: (ticketCode != null && ticketCode.isNotEmpty)
+                ? ticketCode
+                : null,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // 5. Notifikasi lainnya (sinkronisasi, info sistem) -> tampilkan dialog rincian
     _showNotificationDetailDialog(item, title);
   }
 
@@ -228,8 +253,9 @@ class _NotificationPageState extends State<NotificationPage> {
         ? Map<String, dynamic>.from(item['metadata'])
         : <String, dynamic>{};
 
-    showDialog(
+    showMotionDialog(
       context: context,
+      originContext: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: dialogBg,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -337,8 +363,9 @@ class _NotificationPageState extends State<NotificationPage> {
     final titleColor = isDark ? Colors.white : kTextPrimary;
     final bodyColor = isDark ? Colors.white70 : kTextSecondary;
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMotionDialog<bool>(
       context: context,
+      originContext: context,
       builder: (dialogCtx) => AlertDialog(
         backgroundColor: dialogBg,
         shape: RoundedRectangleBorder(
@@ -800,8 +827,12 @@ class _NotificationPageState extends State<NotificationPage> {
                   // Content List or Empty State
                   Expanded(
                     child: _isLoading
-                        ? const Center(
-                            child: CircularProgressIndicator(color: kPrimary),
+                        ? const SingleChildScrollView(
+                            padding: EdgeInsets.symmetric(horizontal: 18),
+                            child: MotionSkeletonList(
+                              itemCount: 4,
+                              compact: true,
+                            ),
                           )
                         : filtered.isEmpty
                             ? _buildEmptyState(isDark, textColor, subColor)

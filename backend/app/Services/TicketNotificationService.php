@@ -22,7 +22,7 @@ class TicketNotificationService
         }
 
         try {
-            $code = $ticket->ticket_code ?: "PB-{$ticket->id}";
+            $code = $ticket->ticket_code ?: "BUG-{$ticket->id}";
             $devName = $ticket->handled_by ?: 'Tim Developer Phonebook';
             $refId = 'ticket_' . strtolower($action) . '_' . $ticket->id;
 
@@ -32,32 +32,42 @@ class TicketNotificationService
 
             switch (strtolower($action)) {
                 case 'acc':
+                case 'diterima':
+                    $statusStr = 'diterima';
+                    $title = 'Laporan Bug Diterima';
+                    $reasonText = trim($reason ?: ($ticket->developer_reason ?: 'Laporan valid dan akan segera diperbaiki.'));
+                    $message = "Laporan bug kamu telah diterima oleh developer.\n\nAlasan Developer:\n{$reasonText}";
+                    break;
+
+                case 'progress':
+                case 'sedang_dikerjakan':
                 case 'in_progress':
                     $statusStr = 'in_progress';
-                    $title = 'Laporan Masalah Sedang Ditangani';
-                    $message = "Laporan masalah Anda (#{$code}: \"{$ticket->title}\") telah disetujui dan sedang ditangani oleh {$devName}.";
+                    $title = 'Laporan Bug Sedang Dikerjakan';
+                    $reasonText = trim($reason ?: ($ticket->developer_reason ?: 'Developer sedang mengerjakan perbaikan.'));
+                    $message = "Laporan bug kamu sedang dikerjakan oleh developer.\n\nCatatan Developer:\n{$reasonText}";
                     break;
 
                 case 'selesai':
                 case 'resolved':
                     $statusStr = 'resolved';
-                    $title = 'Laporan Masalah Telah Diselesaikan';
-                    $reasonText = trim($reason ?: ($ticket->resolution_reason ?: 'Masalah telah berhasil diperbaiki oleh tim developer.'));
-                    $message = "Laporan masalah Anda (#{$code}) telah diselesaikan oleh tim developer.\n\nKeterangan Developer:\n{$reasonText}";
+                    $title = 'Laporan Bug Selesai Diperbaiki';
+                    $reasonText = trim($reason ?: ($ticket->resolution_reason ?: 'Bug berhasil diperbaiki oleh tim developer.'));
+                    $message = "Laporan bug kamu telah selesai diperbaiki.\n\nCatatan Penyelesaian:\n{$reasonText}";
                     break;
 
                 case 'tolak':
                 case 'rejected':
                     $statusStr = 'rejected';
-                    $title = 'Laporan Masalah Belum Dapat Diproses';
+                    $title = 'Laporan Bug Ditolak';
                     $reasonText = trim($reason ?: ($ticket->rejection_reason ?: 'Laporan belum dapat ditindaklanjuti.'));
-                    $message = "Laporan masalah Anda (#{$code}) belum dapat diproses.\n\nAlasan:\n{$reasonText}";
+                    $message = "Laporan bug kamu ditolak oleh developer.\n\nAlasan Penolakan:\n{$reasonText}";
                     break;
 
                 default:
                     $statusStr = $action;
-                    $title = 'Pembaruan Status Laporan Masalah';
-                    $message = "Status laporan tiket #{$code} diperbarui: {$ticket->status}";
+                    $title = 'Pembaruan Status Laporan Bug';
+                    $message = "Status laporan bug #{$code} diperbarui: {$ticket->status}";
             }
 
             return AppNotification::updateOrCreate(
@@ -76,10 +86,12 @@ class TicketNotificationService
                         'title' => $ticket->title,
                         'status' => $statusStr,
                         'developer' => $devName,
-                        'reason' => $reason ?: ($ticket->resolution_reason ?: $ticket->rejection_reason),
+                        'reason' => $reason ?: ($ticket->developer_reason ?: ($ticket->resolution_reason ?: $ticket->rejection_reason)),
                         'action' => $action,
                         'resolved_at' => $ticket->resolved_at?->toIso8601String(),
-                        'approved_at' => $ticket->approved_at?->toIso8601String(),
+                        'accepted_at' => $ticket->accepted_at?->toIso8601String(),
+                        'in_progress_at' => $ticket->in_progress_at?->toIso8601String(),
+                        'rejected_at' => $ticket->rejected_at?->toIso8601String(),
                     ],
                     'is_read' => false,
                 ]
@@ -140,7 +152,7 @@ class TicketNotificationService
 
             $response = Http::withHeaders([
                 'Authorization' => $token,
-            ])->timeout(3)->asForm()->post('https://api.fonnte.com/send', $payload);
+            ])->connectTimeout(1)->timeout(1)->asForm()->post('https://api.fonnte.com/send', $payload);
 
             $json = $response->json() ?? [];
             $isSuccess = $response->successful() && (($json['status'] ?? false) === true);

@@ -18,6 +18,7 @@ import '../../widgets/laporan/report_card.dart';
 import '../../widgets/laporan/report_dialogs.dart';
 import '../../widgets/laporan/report_templates.dart';
 import '../../widgets/laporan/user_monitoring_comparison_card.dart';
+import '../../widgets/motion_ui.dart';
 import '../login/login.dart';
 import '../profil/profil.dart';
 
@@ -795,8 +796,9 @@ class _LaporanPageState extends State<LaporanPage> {
       return;
     }
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMotionDialog<bool>(
       context: context,
+      originContext: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: const Text(
@@ -916,8 +918,9 @@ class _LaporanPageState extends State<LaporanPage> {
   }
 
   Future<void> _deleteReport(Map<String, dynamic> laporan) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMotionDialog<bool>(
       context: context,
+      originContext: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text(
@@ -1603,12 +1606,7 @@ class _LaporanPageState extends State<LaporanPage> {
         ),
         const SizedBox(height: 16),
         if (_isLoadingReports)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 36),
-            child: Center(
-              child: CircularProgressIndicator(color: Color(0xFF245C3A)),
-            ),
-          )
+          const MotionSkeletonList(itemCount: 3)
         else if (filtered.isEmpty)
           const LaporanEmptyState()
         else
@@ -1883,12 +1881,7 @@ class _LaporanPageState extends State<LaporanPage> {
 
   Widget _buildReportHistory() {
     if (_isLoadingReports) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 40),
-        child: Center(
-          child: CircularProgressIndicator(color: Color(0xFF245C3A)),
-        ),
-      );
+      return const MotionSkeletonList(itemCount: 3);
     }
 
     if (_laporanList.isEmpty && _loadErrorMessage != null) {
@@ -1992,38 +1985,45 @@ class _LaporanPageState extends State<LaporanPage> {
         final index = entry.key;
         final laporan = entry.value;
         final isHighlighted = index == 0 && _highlightLatestCard;
+        final reportKey = ValueKey(
+          'report_card_${laporan['id'] ?? laporan['server_id'] ?? laporan['judul'] ?? index}',
+        );
 
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 450),
-          curve: Curves.easeOutCubic,
-          margin: EdgeInsets.only(bottom: isHighlighted ? 6 : 0),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: isHighlighted
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF245C3A).withValues(alpha: 0.22),
-                      blurRadius: 18,
-                      spreadRadius: 1,
-                      offset: const Offset(0, 6),
-                    ),
-                  ]
-                : null,
-          ),
-          child: ReportCard(
-            laporan: laporan,
-            onView: () => showReportDetail(
-              context,
+        return MotionFadeSlideIn(
+          key: reportKey,
+          index: index,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+            margin: EdgeInsets.only(bottom: isHighlighted ? 6 : 0),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: isHighlighted
+                  ? [
+                      BoxShadow(
+                        color: const Color(0xFF245C3A).withValues(alpha: 0.22),
+                        blurRadius: 18,
+                        spreadRadius: 1,
+                        offset: const Offset(0, 6),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: ReportCard(
               laporan: laporan,
-              onEdit: _openReportForm,
-              onDownload: _downloadReport,
+              onView: () => showReportDetail(
+                context,
+                laporan: laporan,
+                onEdit: _openReportForm,
+                onDownload: _downloadReport,
+              ),
+              onEdit: () => _openReportForm(
+                (laporan['jenis'] ?? 'Laporan Kegiatan').toString(),
+                existing: laporan,
+              ),
+              onDownload: () => _downloadReport(laporan),
+              onDelete: () => _deleteReport(laporan),
             ),
-            onEdit: () => _openReportForm(
-              (laporan['jenis'] ?? 'Laporan Kegiatan').toString(),
-              existing: laporan,
-            ),
-            onDownload: () => _downloadReport(laporan),
-            onDelete: () => _deleteReport(laporan),
           ),
         );
       }),

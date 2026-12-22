@@ -9,6 +9,7 @@ import '../kth/kth_page.dart';
 
 import '../../services/app_update_service.dart';
 import '../../widgets/bottom_nav.dart';
+import '../../widgets/motion_ui.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -21,8 +22,8 @@ class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
   // Timing & Easing untuk perpindahan tab halus tanpa overlap/kedipan:
   // Exit selesai lebih dulu di 35% awal di bawah layer tujuan, Enter masuk di atasnya.
-  static const Duration _transitionDuration = Duration(milliseconds: 280);
-  static const Cubic _smoothEasing = Cubic(0.22, 1.0, 0.36, 1.0);
+  static const Duration _transitionDuration = MotionSpec.page;
+  static const Curve _smoothEasing = MotionSpec.easeOut;
 
   int selectedIndex = 0;
   int? _previousIndex;
@@ -32,9 +33,8 @@ class _HomePageState extends State<HomePage>
   late final List<Widget?> _pages;
   late final AnimationController _transitionCtrl;
   late final Animation<double> _enterFadeAnim;
-  late final Animation<double> _enterScaleAnim;
+  late final Animation<double> _enterSlideAnim;
   late final Animation<double> _exitFadeAnim;
-  late final Animation<double> _exitScaleAnim;
 
   @override
   void initState() {
@@ -51,26 +51,19 @@ class _HomePageState extends State<HomePage>
     _exitFadeAnim = Tween<double>(begin: 1.0, end: 0.0).animate(
       CurvedAnimation(
         parent: _transitionCtrl,
-        curve: const Interval(0.0, 0.35, curve: _smoothEasing),
+        curve: const Interval(0.0, 0.35, curve: MotionSpec.easeIn),
       ),
     );
 
-    _exitScaleAnim = Tween<double>(begin: 1.0, end: 0.985).animate(
-      CurvedAnimation(
-        parent: _transitionCtrl,
-        curve: const Interval(0.0, 0.35, curve: _smoothEasing),
-      ),
-    );
-
-    // Page Enter: muncul mulus di lapisan teratas tanpa blur-layer churn
+    // Page Enter: fade + slide ringan 12px di lapisan teratas
     _enterFadeAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
         parent: _transitionCtrl,
-        curve: const Interval(0.18, 1.0, curve: _smoothEasing),
+        curve: const Interval(0.15, 1.0, curve: _smoothEasing),
       ),
     );
 
-    _enterScaleAnim = Tween<double>(begin: 0.985, end: 1.0).animate(
+    _enterSlideAnim = Tween<double>(begin: 12.0, end: 0.0).animate(
       CurvedAnimation(
         parent: _transitionCtrl,
         curve: _smoothEasing,
@@ -138,8 +131,21 @@ class _HomePageState extends State<HomePage>
     // Pastikan widget halaman tujuan sudah siap di cache sebelum transisi dimulai
     _pageAt(index);
 
+    final bool reduce = MotionSpec.reduceMotion(context);
     final int oldIndex = selectedIndex;
     _transitionCtrl.stop();
+
+    if (reduce) {
+      setState(() {
+        _previousIndex = null;
+        selectedIndex = index;
+        _isAnimating = false;
+        if (recordHistory && (_tabHistory.isEmpty || _tabHistory.last != index)) {
+          _tabHistory.add(index);
+        }
+      });
+      return;
+    }
 
     setState(() {
       _previousIndex = oldIndex;
@@ -164,20 +170,20 @@ class _HomePageState extends State<HomePage>
     required bool activeTransition,
   }) {
     final double opacity;
-    final double scale;
+    final double translateY;
 
     if (!activeTransition) {
       opacity = isCurrent ? 1.0 : 0.0;
-      scale = 1.0;
+      translateY = 0.0;
     } else if (isCurrent) {
       opacity = _enterFadeAnim.value.clamp(0.0, 1.0);
-      scale = _enterScaleAnim.value;
+      translateY = _enterSlideAnim.value;
     } else if (isPrevious) {
       opacity = _exitFadeAnim.value.clamp(0.0, 1.0);
-      scale = _exitScaleAnim.value;
+      translateY = 0.0;
     } else {
       opacity = 0.0;
-      scale = 1.0;
+      translateY = 0.0;
     }
 
     // Pertahankan struktur tree konstan agar RepaintBoundary & halaman tujuan tidak reparent saat animasi selesai.
@@ -185,9 +191,8 @@ class _HomePageState extends State<HomePage>
       ignoring: !isCurrent || activeTransition,
       child: Opacity(
         opacity: opacity,
-        child: Transform.scale(
-          scale: scale,
-          alignment: Alignment.center,
+        child: Transform.translate(
+          offset: Offset(0, translateY),
           child: RepaintBoundary(
             child: ColoredBox(
               color: bgColor,
@@ -273,56 +278,58 @@ class _HomePageState extends State<HomePage>
               Positioned(
                 left: 16,
                 bottom: 88.0 + MediaQuery.paddingOf(context).bottom,
-                child: Material(
-                  color: Colors.transparent,
-                  elevation: 6,
-                  shadowColor: const Color(0xFF245C3A).withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(28),
-                  child: InkWell(
+                child: MotionPressable(
+                  child: Material(
+                    color: Colors.transparent,
+                    elevation: 6,
+                    shadowColor: const Color(0xFF245C3A).withValues(alpha: 0.35),
                     borderRadius: BorderRadius.circular(28),
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const AiAgentPage(),
-                        ),
-                      );
-                    },
-                    child: Ink(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
-                      ),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF2E7D32), Color(0xFF245C3A)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(28),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.22),
-                          width: 1,
-                        ),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.auto_awesome_rounded,
-                            color: Colors.white,
-                            size: 19,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(28),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const AiAgentPage(),
                           ),
-                          SizedBox(width: 7),
-                          Text(
-                            'Tanya AI',
-                            style: TextStyle(
+                        );
+                      },
+                      child: Ink(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF2E7D32), Color(0xFF245C3A)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(28),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.22),
+                            width: 1,
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.auto_awesome_rounded,
                               color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.2,
+                              size: 19,
                             ),
-                          ),
-                        ],
+                            SizedBox(width: 7),
+                            Text(
+                              'Tanya AI',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

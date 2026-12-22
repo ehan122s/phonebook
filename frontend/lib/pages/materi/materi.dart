@@ -19,6 +19,7 @@ import '../profil/profil.dart';
 import 'material_preview_page.dart';
 
 import '../../services/token_storage_service.dart';
+import '../../widgets/motion_ui.dart';
 class MateriPage extends StatefulWidget {
   final String? initialMaterialId;
   final String? initialMaterialTitle;
@@ -3777,12 +3778,7 @@ class _MateriPageState extends State<MateriPage> {
               const SizedBox(height: 12),
 
               if (_isLoading)
-                const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(40),
-                    child: CircularProgressIndicator(color: Color(0xFF2E7D32)),
-                  ),
-                )
+                const MotionSkeletonList(itemCount: 4)
               else if (_errorMessage != null && _materials.isEmpty)
                 Container(
                   padding: const EdgeInsets.all(28),
@@ -3836,8 +3832,10 @@ class _MateriPageState extends State<MateriPage> {
                   ),
                 )
               else if (filtered.isEmpty)
-                Container(
-                  padding: const EdgeInsets.all(32),
+                MotionSearchSwitcher(
+                  child: Container(
+                    key: ValueKey('materi_empty_${_searchQuery.trim()}_$_selectedCategory'),
+                    padding: const EdgeInsets.all(32),
                   decoration: BoxDecoration(
                     color: isDark ? const Color(0xFF1E2822) : Colors.white,
                     borderRadius: BorderRadius.circular(18),
@@ -3884,64 +3882,85 @@ class _MateriPageState extends State<MateriPage> {
                       ),
                       if (_materials.isEmpty) ...[
                         const SizedBox(height: 16),
-                        ElevatedButton.icon(
-                          onPressed: _showUploadMaterialModal,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFFF57C00),
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                        MotionPressable(
+                          child: ElevatedButton.icon(
+                            onPressed: _showUploadMaterialModal,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFF57C00),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
                             ),
-                          ),
-                          icon: const Icon(
-                            Icons.cloud_upload_outlined,
-                            size: 18,
-                          ),
-                          label: const Text(
-                            'Upload Materi Pertama',
-                            style: TextStyle(fontWeight: FontWeight.bold),
+                            icon: const Icon(
+                              Icons.cloud_upload_outlined,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'Upload Materi Pertama',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
                           ),
                         ),
                       ],
                     ],
                   ),
+                ),
                 )
               else
-                ...filtered.map((material) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _MaterialCard(
-                      material: material,
-                      isDownloading: _downloadingIds.contains(
-                        (material['id'] ?? material['title'] ?? '').toString(),
-                      ),
-                      onPreview: () => _handlePreviewMaterial(material),
-                      onDownload: () => _handleDownloadMaterial(material),
-                      typeColor: _getTypeColor(
-                        (material['type'] ?? 'PDF').toString(),
-                      ),
-                      typeIcon: _getTypeIcon(
-                        (material['type'] ?? 'PDF').toString(),
-                      ),
-                      onTap: () => _showMaterialDetail(material),
-                    ),
-                  );
-                }),
+                MotionSearchSwitcher(
+                  child: Column(
+                    key: ValueKey('materi_list_${_searchQuery.trim()}_$_selectedCategory'),
+                    children: filtered.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final material = entry.value;
+                      final itemKey = ValueKey(
+                        'materi_card_${material['id'] ?? material['title'] ?? idx}',
+                      );
+                      return MotionFadeSlideIn(
+                        key: itemKey,
+                        index: idx,
+                        child: MotionPressable(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _MaterialCard(
+                              material: material,
+                              isDownloading: _downloadingIds.contains(
+                                (material['id'] ?? material['title'] ?? '').toString(),
+                              ),
+                              onPreview: () => _handlePreviewMaterial(material),
+                              onDownload: () => _handleDownloadMaterial(material),
+                              typeColor: _getTypeColor(
+                                (material['type'] ?? 'PDF').toString(),
+                              ),
+                              typeIcon: _getTypeIcon(
+                                (material['type'] ?? 'PDF').toString(),
+                              ),
+                              onTap: () => _showMaterialDetail(material),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
             ],
           ),
         ),
       ),
       floatingActionButtonLocation:
           _MateriFabLocation(bottomMargin: fabBottomMargin),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showUploadMaterialModal,
-        backgroundColor: const Color(0xFFF57C00),
-        foregroundColor: Colors.white,
-        elevation: 4,
-        icon: const Icon(Icons.cloud_upload_outlined),
-        label: Text(
-          isCompactWidth ? 'Upload' : 'Upload Materi',
-          style: const TextStyle(fontWeight: FontWeight.bold),
+      floatingActionButton: MotionPressable(
+        child: FloatingActionButton.extended(
+          onPressed: _showUploadMaterialModal,
+          backgroundColor: const Color(0xFFF57C00),
+          foregroundColor: Colors.white,
+          elevation: 4,
+          icon: const Icon(Icons.cloud_upload_outlined),
+          label: Text(
+            isCompactWidth ? 'Upload' : 'Upload Materi',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
         ),
       ),
     );

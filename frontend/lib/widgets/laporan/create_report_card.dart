@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../constants/laporan_constants.dart';
+import '../motion_ui.dart';
 
 /// Card that triggers creating a new report.
 class CreateReportCard extends StatelessWidget {
@@ -17,10 +18,11 @@ class CreateReportCard extends StatelessWidget {
     final titleColor = isDark ? Colors.white : LaporanColors.textTitle;
     final subColor = isDark ? Colors.white70 : Colors.grey;
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: onTap,
-      child: Container(
+    return MotionPressable(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Container(
         width: double.infinity,
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
@@ -83,6 +85,7 @@ class CreateReportCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

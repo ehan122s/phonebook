@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BugReport;
+use App\Models\BugReportHistory;
 use App\Services\DiscordTicketService;
+use App\Services\ImageKitService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 
 class BugReportController extends Controller
 {
@@ -75,30 +78,37 @@ class BugReportController extends Controller
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'category' => 'required|string|max:100',
+            'feature_page' => 'nullable|string|max:150',
             'description' => 'required|string|max:5000',
-            'priority' => 'nullable|string|max:50',
+            'steps_to_reproduce' => 'nullable|string|max:5000',
+            'priority' => 'nullable|string|in:Rendah,Sedang,Tinggi,Kritis',
             'reporter_name' => 'nullable|string|max:255',
             'reporter_email' => 'nullable|string|max:255',
             'reporter_phone' => 'nullable|string|max:32',
             'app_version' => 'nullable|string|max:50',
+            'platform' => 'nullable|string|max:80',
             'device_info' => 'nullable|string|max:500',
+            'screenshot' => 'nullable|file|image|mimes:jpg,jpeg,png,webp|max:5120',
         ]);
 
         $user = $request->user() ?: auth('sanctum')->user();
 
-        // Nama, email, dan nomor WhatsApp
+        // Nama, email, dan nomor WhatsApp (tanpa mengirim password/token ke Discord)
         $userName = $user ? ($user->name ?: 'Pengguna') : ($validated['reporter_name'] ?? 'Pengguna');
         $userEmail = $user ? ($user->email ?: '-') : ($validated['reporter_email'] ?? '-');
         $userPhone = !empty($validated['reporter_phone'])
             ? $validated['reporter_phone']
             : ($user?->whatsapp_number ?: ($user?->phone ?: null));
 
-        $appVersion = $validated['app_version'] ?? 'Phonebook v1.0.0';
+        $appVersion = $validated['app_version'] ?? '1.0.0';
+        $platform = $validated['platform'] ?? ($request->header('User-Agent') ?: 'Flutter');
         $category = $validated['category'];
+        $featurePage = $validated['feature_page'] ?? null;
         $priority = $validated['priority'] ?? 'Sedang';
         $title = $validated['title'];
         $description = $validated['description'];
-        $deviceInfo = $validated['device_info'] ?? ($request->header('User-Agent') ?: 'Android / Flutter');
+        $stepsToReproduce = $validated['steps_to_reproduce'] ?? null;
+        $deviceInfo = $validated['device_info'] ?? $platform;
 
         Log::info("BugReport [VALIDATE]: Validasi input berhasil.", [
             'user' => $userName,
@@ -144,13 +154,42 @@ class BugReportController extends Controller
             ], 200);
         }
 
-        // Buat Kode Tiket Resmi Phonebook (e.g. PB-2026-0001)
+        // Upload screenshot opsional (ImageKit jika dikonfigurasi, fallback ke public storage)
+        $screenshotUrl = null;
+        $screenshotPath = null;
+        if ($request->hasFile('screenshot')) {
+            $file = $request->file('screenshot');
+            try {
+                if (ImageKitService::isConfigured()) {
+                    $ikRes = ImageKitService::uploadUploadedFile($file, '/phonebook/bug-reports');
+                    if (!empty($ikRes['url'])) {
+                        $screenshotUrl = $ikRes['url'];
+                        $screenshotPath = $ikRes['file_id'] ?? null;
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('BugReport [SCREENSHOT_IMAGEKIT_WARN]: ' . $e->getMessage());
+            }
+
+            if (!$screenshotUrl) {
+                $stored = Storage::disk('public')->putFile('bug-screenshots', $file);
+                if ($stored) {
+                    $screenshotPath = $stored;
+                    $baseUrl = rtrim((string) config('app.url'), '/');
+                    $screenshotUrl = $baseUrl !== ''
+                        ? "{$baseUrl}/storage/{$stored}"
+                        : asset("storage/{$stored}");
+                }
+            }
+        }
+
+        // Buat Kode Tiket Resmi Phonebook (e.g. BUG-2026-00001)
         $ticketCode = BugReport::generateTicketCode();
 
         // Status awal tiket
-        $initialStatus = 'MENUNGGU PERSETUJUAN';
+        $initialStatus = 'PENDING';
 
-        // Simpan terlebih dahulu ke PostgreSQL Supabase
+        // Simpan terlebih dahulu ke Database sebelum dikirim ke Discord
         $bugReport = BugReport::create([
             'ticket_code' => $ticketCode,
             'ticket_number' => $ticketCode,
@@ -160,14 +199,32 @@ class BugReportController extends Controller
             'reporter_phone' => $userPhone,
             'whatsapp' => $userPhone,
             'category' => $category,
+            'feature_page' => $featurePage,
             'priority' => $priority,
             'title' => $title,
             'description' => $description,
+            'steps_to_reproduce' => $stepsToReproduce,
             'app_version' => $appVersion,
+            'platform' => $platform,
             'device_info' => $deviceInfo,
+            'screenshot_url' => $screenshotUrl,
+            'screenshot_path' => $screenshotPath,
             'discord_sent' => false,
             'status' => $initialStatus,
         ]);
+
+        BugReportHistory::create([
+            'bug_report_id' => $bugReport->id,
+            'from_status' => null,
+            'to_status' => $initialStatus,
+            'action' => 'created',
+            'reason' => 'Laporan bug dikirim oleh pengguna.',
+            'developer_id' => null,
+            'developer_name' => $userName,
+            'created_at' => Carbon::now('Asia/Jakarta'),
+        ]);
+
+        $bugReport->load('histories');
 
         Log::info("BugReport [DATABASE]: Tiket baru tersimpan di PostgreSQL Supabase dengan ID={$bugReport->id}, Kode={$bugReport->ticket_code}");
 
@@ -189,11 +246,15 @@ class BugReportController extends Controller
                 'ticket_code' => $bugReport->ticket_code,
                 'title' => $bugReport->title,
                 'category' => $bugReport->category,
+                'feature_page' => $bugReport->feature_page,
+                'priority' => $bugReport->priority,
                 'status' => $bugReport->status,
                 'reporter_name' => $bugReport->reporter_name,
                 'reporter_phone' => $bugReport->reporter_phone,
+                'screenshot_url' => $bugReport->screenshot_url,
                 'discord_sent' => $bugReport->discord_sent,
                 'discord_error' => $bugReport->discord_error,
+                'histories' => $bugReport->histories,
                 'created_at' => $bugReport->created_at?->toIso8601String(),
             ],
         ], 201);
@@ -252,7 +313,7 @@ class BugReportController extends Controller
     {
         $user = $request->user() ?: auth('sanctum')->user();
 
-        $query = BugReport::query()->latest();
+        $query = BugReport::query()->with('histories')->latest();
 
         if (!$this->isAdmin($user)) {
             $query->where(function ($q) use ($user) {
@@ -303,6 +364,8 @@ class BugReportController extends Controller
         if ($denied = $this->ensureTicketAccess($request, $ticket)) {
             return $denied;
         }
+
+        $ticket->load('histories');
 
         return response()->json([
             'success' => true,

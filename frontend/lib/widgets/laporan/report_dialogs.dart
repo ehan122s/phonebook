@@ -21,6 +21,7 @@ import 'monitoring_report_widgets.dart';
 import 'report_templates.dart';
 
 import '../../services/token_storage_service.dart';
+import '../motion_ui.dart';
 // ---------------------------------------------------------------------------
 // 0. Notifikasi Overlay di Bagian Depan (Tampil di Atas Modal Bottom Sheet)
 // ---------------------------------------------------------------------------
@@ -258,7 +259,7 @@ Future<void> showReportTypeDialog(
   final templates = await ReportTemplateManager.loadTemplates();
   if (!context.mounted) return;
 
-  showModalBottomSheet(
+  showMotionBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Theme.of(context).cardColor,
@@ -776,7 +777,7 @@ Future<void> showReportForm(
     });
   }
 
-  await showModalBottomSheet<void>(
+  await showMotionBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
@@ -5331,7 +5332,7 @@ Future<void> showReportDownloadSheet(
           laporan['localPhotoPath'].toString().trim().isNotEmpty) ||
       (laporan['photos'] is List && (laporan['photos'] as List).isNotEmpty);
 
-  await showModalBottomSheet(
+  await showMotionBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Theme.of(context).cardColor,
@@ -5815,7 +5816,7 @@ void showReportDetail(
   bool isAdmin = false,
   void Function(Map<String, dynamic> laporan, String newStatus)? onUpdateStatus,
 }) {
-  showModalBottomSheet(
+  showMotionBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Theme.of(context).cardColor,

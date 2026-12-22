@@ -13,138 +13,132 @@ class DiscordTicketService
     /**
      * Membangun payload Discord Embed sesuai spesifikasi resmi Phonebook.
      */
+    public static function normalizeStatusLabel(?string $status): string
+    {
+        $upper = strtoupper(trim((string) $status));
+        return match ($upper) {
+            'DITERIMA', 'ACCEPTED' => 'Diterima',
+            'SEDANG DIKERJAKAN', 'SEDANG DIPROSES', 'IN_PROGRESS' => 'Sedang Dikerjakan',
+            'DITOLAK', 'REJECTED' => 'Ditolak',
+            'SELESAI', 'RESOLVED' => 'Selesai',
+            default => 'Pending',
+        };
+    }
+
     public static function buildEmbed(BugReport $ticket): array
     {
-        $statusUpper = strtoupper($ticket->status ?: 'MENUNGGU PERSETUJUAN');
-        
-        // Forest green identitas Phonebook: #245C3A (2382906)
-        $color = 2382906;
-        if (in_array($statusUpper, ['DITOLAK', 'REJECTED'])) {
-            $color = 12986408; // Red
-        } elseif (in_array($statusUpper, ['SELESAI', 'RESOLVED'])) {
-            $color = 1668818;  // Blue
-        } elseif (in_array($statusUpper, ['DITERIMA', 'SEDANG DIPROSES', 'IN_PROGRESS'])) {
-            $color = 3066993;  // Bright Green
-        }
+        $statusLabel = self::normalizeStatusLabel($ticket->status);
+
+        $color = match ($statusLabel) {
+            'Diterima' => 2450411,           // #2563EB (Biru)
+            'Sedang Dikerjakan' => 14251782, // #D97706 (Kuning/Amber)
+            'Ditolak' => 14427686,           // #DC2626 (Merah)
+            'Selesai' => 1483594,            // #16A34A (Hijau)
+            default => 7040896,              // #6B7280 (Abu-abu - Pending)
+        };
 
         $createdAtWib = $ticket->created_at
             ? Carbon::parse($ticket->created_at)->setTimezone('Asia/Jakarta')->format('d/m/Y H:i:s') . ' WIB'
             : Carbon::now('Asia/Jakarta')->format('d/m/Y H:i:s') . ' WIB';
 
-        $phoneDisplay = $ticket->reporter_phone ?: ($ticket->whatsapp ?: '-');
+        $code = $ticket->ticket_code ?: ($ticket->ticket_number ?: "BUG-2026-{$ticket->id}");
+        $reporterDisplay = trim(($ticket->reporter_name ?: 'Pengguna') . ($ticket->user_id ? " (ID: {$ticket->user_id})" : ''));
 
         $fields = [
-            [
-                'name' => 'Nama Pengguna',
-                'value' => $ticket->reporter_name ?: 'Pengguna',
-                'inline' => true,
-            ],
-            [
-                'name' => 'Email',
-                'value' => $ticket->reporter_email ?: '-',
-                'inline' => true,
-            ],
-            [
-                'name' => 'Nomor WhatsApp',
-                'value' => $phoneDisplay,
-                'inline' => true,
-            ],
-            [
-                'name' => 'ID Pengguna',
-                'value' => $ticket->user_id ? (string) $ticket->user_id : 'Guest / Offline',
-                'inline' => true,
-            ],
-            [
-                'name' => 'ID Tiket Laporan',
-                'value' => $ticket->ticket_code ?: ($ticket->ticket_number ?: "PB-2026-{$ticket->id}"),
-                'inline' => true,
-            ],
-            [
-                'name' => 'Waktu Pengiriman',
-                'value' => $createdAtWib,
-                'inline' => true,
-            ],
-            [
-                'name' => 'Judul Masalah',
-                'value' => $ticket->title ?: 'Laporan Masalah',
-                'inline' => true,
-            ],
-            [
-                'name' => 'Kategori Masalah',
-                'value' => $ticket->category ?: 'Bug / Error',
-                'inline' => true,
-            ],
-            [
-                'name' => 'Status Laporan',
-                'value' => "**{$statusUpper}**",
-                'inline' => true,
-            ],
-            [
-                'name' => 'Deskripsi Masalah',
-                'value' => mb_strlen($ticket->description ?: '') > 1000
-                    ? mb_substr($ticket->description, 0, 995) . ' ...'
-                    : ($ticket->description ?: 'Tidak ada deskripsi.'),
-                'inline' => false,
-            ],
+            ['name' => 'Report ID', 'value' => $code, 'inline' => true],
+            ['name' => 'Reporter', 'value' => $reporterDisplay, 'inline' => true],
+            ['name' => 'Priority', 'value' => $ticket->priority ?: 'Sedang', 'inline' => true],
+            ['name' => 'Title', 'value' => $ticket->title ?: 'Laporan Bug', 'inline' => true],
+            ['name' => 'Category', 'value' => $ticket->category ?: 'Lainnya', 'inline' => true],
+            ['name' => 'Status', 'value' => "**{$statusLabel}**", 'inline' => true],
         ];
 
+        if (!empty($ticket->feature_page)) {
+            $fields[] = ['name' => 'Feature / Page', 'value' => $ticket->feature_page, 'inline' => true];
+        }
+
+        $fields[] = ['name' => 'App Version', 'value' => $ticket->app_version ?: '1.0.0', 'inline' => true];
+        $fields[] = ['name' => 'Platform', 'value' => $ticket->platform ?: ($ticket->device_info ?: 'Flutter'), 'inline' => true];
+        $fields[] = ['name' => 'Created At', 'value' => $createdAtWib, 'inline' => true];
+        $fields[] = [
+            'name' => 'Description',
+            'value' => mb_strlen($ticket->description ?: '') > 1000
+                ? mb_substr($ticket->description, 0, 995) . ' ...'
+                : ($ticket->description ?: 'Tidak ada deskripsi.'),
+            'inline' => false,
+        ];
+
+        if (!empty($ticket->steps_to_reproduce)) {
+            $fields[] = [
+                'name' => 'Steps to Reproduce',
+                'value' => mb_strlen($ticket->steps_to_reproduce) > 1000
+                    ? mb_substr($ticket->steps_to_reproduce, 0, 995) . ' ...'
+                    : $ticket->steps_to_reproduce,
+                'inline' => false,
+            ];
+        }
+
         if (!empty($ticket->handled_by)) {
-            $fields[] = [
-                'name' => 'Developer Penangan',
-                'value' => $ticket->handled_by,
-                'inline' => true,
-            ];
+            $fields[] = ['name' => 'Developer', 'value' => $ticket->handled_by, 'inline' => true];
         }
 
-        if ($ticket->approved_at || $ticket->accepted_at) {
-            $approvedTime = $ticket->approved_at ?: $ticket->accepted_at;
+        $latestReason = $ticket->developer_reason ?: ($ticket->resolution_reason ?: $ticket->rejection_reason);
+        if (!empty($latestReason)) {
             $fields[] = [
-                'name' => 'Waktu Disetujui',
-                'value' => Carbon::parse($approvedTime)->setTimezone('Asia/Jakarta')->format('d/m/Y H:i:s') . ' WIB',
-                'inline' => true,
-            ];
-        }
-
-        if (!empty($ticket->rejection_reason)) {
-            $fields[] = [
-                'name' => 'Alasan Penolakan',
-                'value' => $ticket->rejection_reason,
+                'name' => 'Reason Developer',
+                'value' => mb_strlen($latestReason) > 1000
+                    ? mb_substr($latestReason, 0, 995) . ' ...'
+                    : $latestReason,
                 'inline' => false,
             ];
         }
 
-        if (!empty($ticket->resolution_reason)) {
+        $actionTime = $ticket->resolved_at ?: ($ticket->rejected_at ?: ($ticket->in_progress_at ?: ($ticket->accepted_at ?: $ticket->approved_at)));
+        if ($actionTime) {
             $fields[] = [
-                'name' => 'Keterangan Penyelesaian',
-                'value' => $ticket->resolution_reason,
-                'inline' => false,
-            ];
-        }
-
-        if ($ticket->resolved_at) {
-            $fields[] = [
-                'name' => 'Waktu Selesai',
-                'value' => Carbon::parse($ticket->resolved_at)->setTimezone('Asia/Jakarta')->format('d/m/Y H:i:s') . ' WIB',
+                'name' => 'Updated At',
+                'value' => Carbon::parse($actionTime)->setTimezone('Asia/Jakarta')->format('d/m/Y H:i:s') . ' WIB',
                 'inline' => true,
             ];
         }
 
-        $baseUrl = rtrim(config('app.url') ?: 'https://phonebook-five-umber.vercel.app', '/');
-        $code = $ticket->ticket_code ?: ($ticket->ticket_number ?: "PB-2026-{$ticket->id}");
-        $accUrl = self::buildSignedActionUrl($code, 'acc', $baseUrl);
-        $doneUrl = self::buildSignedActionUrl($code, 'selesai', $baseUrl);
-        $quickLinks = "[🟡 ACC TIKET]({$accUrl}) • [🟢 SELESAIKAN TIKET]({$doneUrl})";
+        if ($ticket->relationLoaded('histories') && $ticket->histories->isNotEmpty()) {
+            $historyLines = $ticket->histories->take(-5)->map(function ($h) {
+                $t = $h->created_at
+                    ? Carbon::parse($h->created_at)->setTimezone('Asia/Jakarta')->format('d/m H:i')
+                    : '-';
+                $to = self::normalizeStatusLabel($h->to_status);
+                $by = $h->developer_name ? " ({$h->developer_name})" : '';
+                return "• `{$t}` **{$to}**{$by}";
+            })->implode("\n");
 
-        return [
-            'title' => 'LAPORAN MASALAH PHONEBOOK',
-            'description' => "**" . ($ticket->title ?: 'Laporan Masalah') . "**\n" . ($ticket->category ?: 'Bug / Error') . "\n\n" . $quickLinks,
+            if ($historyLines !== '') {
+                $fields[] = [
+                    'name' => 'Riwayat Status',
+                    'value' => mb_strlen($historyLines) > 1000
+                        ? mb_substr($historyLines, 0, 995) . ' ...'
+                        : $historyLines,
+                    'inline' => false,
+                ];
+            }
+        }
+
+        $embed = [
+            'title' => $statusLabel === 'Pending' ? '🐞 NEW BUG REPORT' : "🐞 BUG REPORT • {$statusLabel}",
+            'description' => "**" . ($ticket->title ?: 'Laporan Bug') . "**\nKategori: " . ($ticket->category ?: 'Lainnya'),
             'color' => $color,
             'fields' => $fields,
             'footer' => [
-                'text' => 'Phonebook CDK Wilayah V Garut • Sistem Tiket Pengaduan',
+                'text' => 'Phonebook Bug Report & Developer Support System',
             ],
             'timestamp' => Carbon::now('Asia/Jakarta')->toIso8601String(),
         ];
+
+        if (!empty($ticket->screenshot_url) && filter_var($ticket->screenshot_url, FILTER_VALIDATE_URL)) {
+            $embed['image'] = ['url' => $ticket->screenshot_url];
+        }
+
+        return $embed;
     }
 
     /**
@@ -152,12 +146,12 @@ class DiscordTicketService
      */
     public static function buildComponents(BugReport $ticket): array
     {
-        $statusUpper = strtoupper($ticket->status ?: 'MENUNGGU PERSETUJUAN');
+        $statusLabel = self::normalizeStatusLabel($ticket->status);
         $id = $ticket->id;
 
-        // Jika sudah ditolak atau selesai, tombol dinonaktifkan
-        $isClosed = in_array($statusUpper, ['DITOLAK', 'SELESAI', 'RESOLVED', 'REJECTED']);
-        $isAccepted = in_array($statusUpper, ['DITERIMA', 'SEDANG DIPROSES', 'IN_PROGRESS']);
+        $isClosed = in_array($statusLabel, ['Ditolak', 'Selesai'], true);
+        $isAcceptedOrBeyond = in_array($statusLabel, ['Diterima', 'Sedang Dikerjakan', 'Ditolak', 'Selesai'], true);
+        $isInProgress = $statusLabel === 'Sedang Dikerjakan';
 
         return [
             [
@@ -166,26 +160,30 @@ class DiscordTicketService
                     [
                         'type' => 2, // BUTTON
                         'style' => 3, // SUCCESS
-                        'label' => 'ACC / TERIMA LAPORAN',
+                        'label' => 'Terima Laporan',
                         'custom_id' => "ticket_acc_{$id}",
-                        'disabled' => $isAccepted || $isClosed,
-                        'emoji' => ['name' => '🟡'],
+                        'disabled' => $isAcceptedOrBeyond,
                     ],
                     [
-                        'type' => 2,
-                        'style' => 1, // PRIMARY
-                        'label' => 'SELESAIKAN LAPORAN',
-                        'custom_id' => "ticket_selesai_{$id}",
-                        'disabled' => $isClosed,
-                        'emoji' => ['name' => '🟢'],
-                    ],
-                    [
-                        'type' => 2,
+                        'type' => 2, // BUTTON
                         'style' => 4, // DANGER
-                        'label' => 'TOLAK LAPORAN',
+                        'label' => 'Tolak Laporan',
                         'custom_id' => "ticket_tolak_{$id}",
                         'disabled' => $isClosed,
-                        'emoji' => ['name' => '🔴'],
+                    ],
+                    [
+                        'type' => 2, // BUTTON
+                        'style' => 1, // PRIMARY
+                        'label' => 'Sedang Dikerjakan',
+                        'custom_id' => "ticket_progress_{$id}",
+                        'disabled' => $isClosed || $isInProgress,
+                    ],
+                    [
+                        'type' => 2, // BUTTON
+                        'style' => 3, // SUCCESS
+                        'label' => 'Selesaikan Laporan',
+                        'custom_id' => "ticket_selesai_{$id}",
+                        'disabled' => $isClosed,
                     ],
                 ],
             ],
@@ -428,14 +426,45 @@ class DiscordTicketService
     /**
      * Memeriksa apakah Developer ID Discord diizinkan melakukan approval.
      */
-    public static function isDeveloperAuthorized(?string $developerId): bool
+    /**
+     * Memeriksa apakah pengguna Discord memiliki Role Developer (via Role ID)
+     * atau terdaftar pada DISCORD_ALLOWED_DEVELOPER_IDS.
+     */
+    public static function isDeveloperAuthorized(?string $developerId, array $memberRoles = []): bool
     {
-        $allowedIds = config('services.discord.allowed_developer_ids', []);
-        if (empty($allowedIds) || empty($developerId)) {
-            return false;
+        $devRoleId = trim((string) config('services.discord.developer_role_id', ''));
+        if ($devRoleId !== '') {
+            $normalizedRoles = array_map(static fn ($r) => trim((string) $r), $memberRoles);
+            if (in_array($devRoleId, $normalizedRoles, true)) {
+                return true;
+            }
+
+            $botToken = trim((string) config('services.discord.bot_token', ''));
+            $guildId = trim((string) config('services.discord.guild_id', ''));
+            if ($botToken !== '' && $guildId !== '' && !empty($developerId)) {
+                try {
+                    $res = Http::withHeaders([
+                        'Authorization' => "Bot {$botToken}",
+                    ])->timeout(5)->get("https://discord.com/api/v10/guilds/{$guildId}/members/{$developerId}");
+
+                    if ($res->successful()) {
+                        $roles = array_map(static fn ($r) => trim((string) $r), $res->json('roles', []));
+                        if (in_array($devRoleId, $roles, true)) {
+                            return true;
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('DiscordTicket [ROLE_CHECK_FAIL]: ' . $e->getMessage());
+                }
+            }
         }
 
-        return in_array(trim($developerId), $allowedIds, true);
+        $allowedIds = config('services.discord.allowed_developer_ids', []);
+        if (!empty($allowedIds) && !empty($developerId)) {
+            return in_array(trim($developerId), $allowedIds, true);
+        }
+
+        return false;
     }
 
     /**

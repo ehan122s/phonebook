@@ -15,15 +15,21 @@ class BugReport extends Model
         'reporter_phone',
         'whatsapp',
         'category',
+        'feature_page',
         'priority',
         'title',
         'description',
+        'steps_to_reproduce',
         'rejection_reason',
         'resolution_reason',
+        'developer_reason',
         'handled_by',
         'developer_id',
         'app_version',
+        'platform',
         'device_info',
+        'screenshot_url',
+        'screenshot_path',
         'discord_sent',
         'discord_error',
         'discord_message_id',
@@ -31,6 +37,8 @@ class BugReport extends Model
         'status',
         'approved_at',
         'accepted_at',
+        'in_progress_at',
+        'rejected_at',
         'resolved_at',
         'wa_sent',
         'wa_status',
@@ -44,6 +52,8 @@ class BugReport extends Model
         'wa_history' => 'array',
         'approved_at' => 'datetime',
         'accepted_at' => 'datetime',
+        'in_progress_at' => 'datetime',
+        'rejected_at' => 'datetime',
         'resolved_at' => 'datetime',
     ];
 
@@ -78,26 +88,33 @@ class BugReport extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function histories()
+    {
+        return $this->hasMany(BugReportHistory::class)
+            ->orderBy('created_at', 'asc')
+            ->orderBy('id', 'asc');
+    }
+
     /**
-     * Generate unique ticket code with format PB-YYYY-XXXX (e.g. PB-2026-0001).
+     * Generate unique ticket code with format BUG-YYYY-00001.
      */
     public static function generateTicketCode(): string
     {
         $year = date('Y');
-        $prefix = "PB-{$year}-";
+        $prefix = "BUG-{$year}-";
 
         $latest = self::where('ticket_code', 'LIKE', "{$prefix}%")
             ->orderBy('id', 'desc')
             ->first();
 
         $nextSeq = 1;
-        if ($latest && preg_match('/PB-\d{4}-(\d+)/', $latest->ticket_code, $matches)) {
+        if ($latest && preg_match('/BUG-\d{4}-(\d+)/', $latest->ticket_code, $matches)) {
             $nextSeq = ((int) $matches[1]) + 1;
         }
 
         // Hindari tabrakan kode tiket saat permintaan bersamaan
         do {
-            $candidate = sprintf('%s%04d', $prefix, $nextSeq);
+            $candidate = sprintf('%s%05d', $prefix, $nextSeq);
             $exists = self::where('ticket_code', $candidate)->exists();
             $nextSeq++;
         } while ($exists);

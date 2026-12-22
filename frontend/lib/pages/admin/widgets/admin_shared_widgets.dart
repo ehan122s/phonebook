@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../widgets/motion_ui.dart';
 import '../admin_theme.dart';
 
 class AdminStatCard extends StatelessWidget {
@@ -28,12 +29,14 @@ class AdminStatCard extends StatelessWidget {
     final valueColor = isDark ? AdminTheme.kWhite : AdminTheme.kTextPrimary;
     final subColor = isDark ? Colors.white70 : AdminTheme.kTextSecondary;
 
-    return Material(
-      color: cardBg,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
+    return MotionFadeSlideIn(
+      child: MotionPressable(
+        child: Material(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
           decoration: BoxDecoration(
@@ -89,6 +92,8 @@ class AdminStatCard extends StatelessWidget {
           ),
         ),
       ),
+      ),
+      ),
     );
   }
 }
@@ -121,12 +126,14 @@ class AdminMainMenuCard extends StatelessWidget {
         ? AdminTheme.kSecondary.withValues(alpha: 0.15)
         : AdminTheme.kPrimary.withValues(alpha: 0.10);
 
-    return Material(
-      color: bgColor,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
+    return MotionFadeSlideIn(
+      child: MotionPressable(
+        child: Material(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(20),
         child: Container(
           height: 98,
           decoration: BoxDecoration(
@@ -219,6 +226,8 @@ class AdminMainMenuCard extends StatelessWidget {
           ),
         ),
       ),
+      ),
+      ),
     );
   }
 }
@@ -306,37 +315,39 @@ class AdminArchiveActionCard extends StatelessWidget {
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
-            child: ElevatedButton(
-              onPressed: onTap,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: isPrimary
-                    ? AdminTheme.kPrimary
-                    : AdminTheme.kLightGreen,
-                foregroundColor: isPrimary
-                    ? AdminTheme.kWhite
-                    : AdminTheme.kPrimary,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 11),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+            child: MotionPressable(
+              child: ElevatedButton(
+                onPressed: onTap,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: isPrimary
+                      ? AdminTheme.kPrimary
+                      : AdminTheme.kLightGreen,
+                  foregroundColor: isPrimary
+                      ? AdminTheme.kWhite
+                      : AdminTheme.kPrimary,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Flexible(
-                    child: Text(
-                      buttonText,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        buttonText,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  const Icon(Icons.arrow_forward_rounded, size: 16),
-                ],
+                    const SizedBox(width: 4),
+                    const Icon(Icons.arrow_forward_rounded, size: 16),
+                  ],
+                ),
               ),
             ),
           ),

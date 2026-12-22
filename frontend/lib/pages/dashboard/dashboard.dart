@@ -22,6 +22,7 @@ import '../profil/profil.dart';
 import 'kategori.dart';
 
 import '../../services/token_storage_service.dart';
+import '../../widgets/motion_ui.dart';
 class DashboardPage extends StatefulWidget {
   final Function(int)? onNavigate;
 
@@ -696,11 +697,12 @@ class _DashboardPageState extends State<DashboardPage> {
                               final unreadCount =
                                   NotificationService.instance.unreadCount;
 
-                              return Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  customBorder: const CircleBorder(),
-                                  onTap: () => _openNotificationPage(context),
+                              return MotionPressable(
+                                child: Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    customBorder: const CircleBorder(),
+                                    onTap: () => _openNotificationPage(context),
                                   child: Stack(
                                     clipBehavior: Clip.none,
                                     children: [
@@ -732,33 +734,46 @@ class _DashboardPageState extends State<DashboardPage> {
                                         Positioned(
                                           right: -2,
                                           top: -2,
-                                          child: Container(
-                                            constraints: const BoxConstraints(
-                                              minWidth: 20,
-                                              minHeight: 20,
-                                            ),
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 5,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFE53935),
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                              border: Border.all(
-                                                color: DashboardPage.kWhite,
-                                                width: 1.8,
+                                          child: AnimatedSwitcher(
+                                            duration: MotionSpec.fast,
+                                            switchInCurve: MotionSpec.easeOut,
+                                            transitionBuilder: (child, anim) =>
+                                                ScaleTransition(
+                                              scale: anim,
+                                              child: FadeTransition(
+                                                opacity: anim,
+                                                child: child,
                                               ),
                                             ),
-                                            child: Center(
-                                              child: Text(
-                                                unreadCount > 99
-                                                    ? '99+'
-                                                    : '$unreadCount',
-                                                style: const TextStyle(
+                                            child: Container(
+                                              key: ValueKey<int>(unreadCount),
+                                              constraints: const BoxConstraints(
+                                                minWidth: 20,
+                                                minHeight: 20,
+                                              ),
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFE53935),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                border: Border.all(
                                                   color: DashboardPage.kWhite,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.bold,
+                                                  width: 1.8,
+                                                ),
+                                              ),
+                                              child: Center(
+                                                child: Text(
+                                                  unreadCount > 99
+                                                      ? '99+'
+                                                      : '$unreadCount',
+                                                  style: const TextStyle(
+                                                    color: DashboardPage.kWhite,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -767,17 +782,19 @@ class _DashboardPageState extends State<DashboardPage> {
                                     ],
                                   ),
                                 ),
+                              ),
                               );
                             },
                           ),
                           const SizedBox(width: 10),
                           Tooltip(
                             message: 'Profil',
-                            child: Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                customBorder: const CircleBorder(),
-                                onTap: () => _openProfilePage(context),
+                            child: MotionPressable(
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: () => _openProfilePage(context),
                                 child: Container(
                                   width: 46,
                                   height: 46,
@@ -796,10 +813,11 @@ class _DashboardPageState extends State<DashboardPage> {
                                       ),
                                     ],
                                   ),
-                                  child: const Icon(
-                                    Icons.person_rounded,
-                                    color: DashboardPage.kPrimary,
-                                    size: 24,
+                                    child: const Icon(
+                                      Icons.person_rounded,
+                                      color: DashboardPage.kPrimary,
+                                      size: 24,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -828,8 +846,10 @@ class _DashboardPageState extends State<DashboardPage> {
     final laporanCountText = _isLoadingData ? '...' : '${_reports.length}';
     final jadwalCountText = _isLoadingData ? '...' : '${_schedules.length}';
 
-    return Container(
-      padding: const EdgeInsets.all(18),
+    return MotionFadeSlideIn(
+      index: 0,
+      child: Container(
+        padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: containerBg,
         borderRadius: BorderRadius.circular(24),
@@ -929,6 +949,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -1003,23 +1024,8 @@ class _DashboardPageState extends State<DashboardPage> {
     final borderCol = isDark ? const Color(0xFF2E3D34) : Colors.transparent;
 
     if (_isLoadingData) {
-      return Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: cardBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: borderCol),
-        ),
-        child: const Center(
-          child: SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.5,
-              color: DashboardPage.kPrimary,
-            ),
-          ),
-        ),
+      return const MotionSkeletonShimmer(
+        child: MotionSkeletonCard(),
       );
     }
 
@@ -1137,21 +1143,24 @@ class _DashboardPageState extends State<DashboardPage> {
     final kategori = (latest['kategori'] ?? 'Penyuluhan').toString();
     final reportId = (latest['id'] ?? '').toString();
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: () {
-        Navigator.of(context)
-            .push(
-              MaterialPageRoute(
-                builder: (_) => LaporanPage(
-                  initialReportId: reportId.isNotEmpty ? reportId : null,
-                  initialReportTitle: judul,
-                ),
-              ),
-            )
-            .then((_) => _loadDashboardData());
-      },
-      child: Container(
+    return MotionFadeSlideIn(
+      index: 1,
+      child: MotionPressable(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () {
+            Navigator.of(context)
+                .push(
+                  MaterialPageRoute(
+                    builder: (_) => LaporanPage(
+                      initialReportId: reportId.isNotEmpty ? reportId : null,
+                      initialReportTitle: judul,
+                    ),
+                  ),
+                )
+                .then((_) => _loadDashboardData());
+          },
+          child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: cardBg,
@@ -1289,6 +1298,8 @@ class _DashboardPageState extends State<DashboardPage> {
           ],
         ),
       ),
+      ),
+      ),
     );
   }
 
@@ -1301,23 +1312,8 @@ class _DashboardPageState extends State<DashboardPage> {
     final borderCol = isDark ? const Color(0xFF2E3D34) : Colors.transparent;
 
     if (_isLoadingData) {
-      return Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: cardBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: borderCol),
-        ),
-        child: const Center(
-          child: SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.5,
-              color: DashboardPage.kPrimary,
-            ),
-          ),
-        ),
+      return const MotionSkeletonShimmer(
+        child: MotionSkeletonCard(),
       );
     }
 
@@ -1418,21 +1414,24 @@ class _DashboardPageState extends State<DashboardPage> {
             .trim();
     final scheduleId = (latestSchedule['id'] ?? '').toString();
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: () {
-        Navigator.of(context)
-            .push(
-              MaterialPageRoute(
-                builder: (_) => JadwalPage(
-                  initialScheduleId: scheduleId.isNotEmpty ? scheduleId : null,
-                  initialScheduleTitle: judul,
-                ),
-              ),
-            )
-            .then((_) => _loadDashboardData());
-      },
-      child: Container(
+    return MotionFadeSlideIn(
+      index: 2,
+      child: MotionPressable(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () {
+            Navigator.of(context)
+                .push(
+                  MaterialPageRoute(
+                    builder: (_) => JadwalPage(
+                      initialScheduleId: scheduleId.isNotEmpty ? scheduleId : null,
+                      initialScheduleTitle: judul,
+                    ),
+                  ),
+                )
+                .then((_) => _loadDashboardData());
+          },
+          child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         decoration: BoxDecoration(
           color: cardBg,
@@ -1600,6 +1599,8 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
         ),
       ),
+      ),
+      ),
     );
   }
 }
@@ -1629,10 +1630,11 @@ class _StatCard extends StatelessWidget {
         : DashboardPage.kTextPrimary;
     final subColor = isDark ? Colors.white70 : DashboardPage.kTextSecondary;
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: onTap,
-      child: Container(
+    return MotionPressable(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         decoration: BoxDecoration(
           color: cardBg,
@@ -1689,6 +1691,7 @@ class _StatCard extends StatelessWidget {
           ],
         ),
       ),
+      ),
     );
   }
 }
@@ -1723,12 +1726,14 @@ class _MainMenuCard extends StatelessWidget {
     final titleCol = isDark ? Colors.white : DashboardPage.kTextPrimary;
     final subCol = isDark ? Colors.white70 : DashboardPage.kTextSecondary;
 
-    return Material(
-      color: bgColor,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
+    return MotionFadeSlideIn(
+      child: MotionPressable(
+        child: Material(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(20),
         child: Container(
           height: 100,
           decoration: BoxDecoration(
@@ -1820,6 +1825,8 @@ class _MainMenuCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+      ),
       ),
     );
   }

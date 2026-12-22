@@ -15,6 +15,7 @@ import '../../services/laporan_service.dart';
 import '../../services/offline_database.dart';
 
 import '../../services/token_storage_service.dart';
+import '../../widgets/motion_ui.dart';
 const Color kPrimary = Color(0xFF245C3A);
 const Color kSecondary = Color(0xFF4F8A5B);
 const Color kLightGreen = Color(0xFFE8F2E8);
@@ -660,12 +661,7 @@ class _KategoriPageState extends State<KategoriPage> {
             _buildFilterChips(),
             const SizedBox(height: 14),
             if (_isLoading)
-              const Padding(
-                padding: EdgeInsets.all(32),
-                child: Center(
-                  child: CircularProgressIndicator(color: kPrimary),
-                ),
-              )
+              const MotionSkeletonList(itemCount: 4)
             else
               ..._buildUserArchiveList(),
           ],

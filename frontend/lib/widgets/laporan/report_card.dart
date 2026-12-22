@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../constants/laporan_constants.dart';
 import '../../services/monitoring_calculator.dart';
+import '../motion_ui.dart';
 import 'monitoring_report_widgets.dart';
 
 /// A card displaying a single report's summary in the history list.
@@ -396,77 +397,85 @@ class _ActionButtons extends StatelessWidget {
       spacing: 8,
       runSpacing: 8,
       children: [
-        OutlinedButton.icon(
-          onPressed: onView,
-          icon: const Icon(Icons.visibility_outlined, size: 18),
-          label: const Text('Lihat'),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: isDark
-                ? const Color(0xFF81C784)
-                : LaporanColors.primary,
-            side: BorderSide(
-              color: isDark
-                  ? const Color(0xFF388E3C)
-                  : LaporanColors.outlineGreen,
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(11),
+        MotionPressable(
+          child: OutlinedButton.icon(
+            onPressed: onView,
+            icon: const Icon(Icons.visibility_outlined, size: 18),
+            label: const Text('Lihat'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: isDark
+                  ? const Color(0xFF81C784)
+                  : LaporanColors.primary,
+              side: BorderSide(
+                color: isDark
+                    ? const Color(0xFF388E3C)
+                    : LaporanColors.outlineGreen,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(11),
+              ),
             ),
           ),
         ),
         if (status == 'Draft')
-          OutlinedButton.icon(
-            onPressed: onEdit,
-            icon: const Icon(Icons.edit_outlined, size: 18),
-            label: const Text('Lanjutkan / Edit'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: isDark
-                  ? const Color(0xFFFFB74D)
-                  : LaporanColors.statusProcess,
-              side: BorderSide(
-                color: isDark
-                    ? const Color(0xFF8D6E63)
-                    : LaporanColors.statusProcessBorder,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(11),
+          MotionPressable(
+            child: OutlinedButton.icon(
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Lanjutkan / Edit'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: isDark
+                    ? const Color(0xFFFFB74D)
+                    : LaporanColors.statusProcess,
+                side: BorderSide(
+                  color: isDark
+                      ? const Color(0xFF8D6E63)
+                      : LaporanColors.statusProcessBorder,
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11),
+                ),
               ),
             ),
           ),
         if (status == 'Selesai')
-          ElevatedButton.icon(
-            onPressed: onDownload,
-            icon: const Icon(Icons.download_rounded, size: 18),
-            label: const Text('Unduh'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: isDark
-                  ? const Color(0xFF285C2E)
-                  : LaporanColors.primary,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(11),
+          MotionPressable(
+            child: ElevatedButton.icon(
+              onPressed: onDownload,
+              icon: const Icon(Icons.download_rounded, size: 18),
+              label: const Text('Unduh'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isDark
+                    ? const Color(0xFF285C2E)
+                    : LaporanColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11),
+                ),
               ),
             ),
           ),
         if (onDelete != null)
-          OutlinedButton.icon(
-            onPressed: onDelete,
-            icon: const Icon(Icons.delete_outline, size: 18),
-            label: const Text('Hapus'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: isDark
-                  ? const Color(0xFFEF9A9A)
-                  : Colors.red.shade700,
-              side: BorderSide(
-                color: isDark ? const Color(0xFF5C2D32) : Colors.red.shade200,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(11),
+          MotionPressable(
+            child: OutlinedButton.icon(
+              onPressed: onDelete,
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('Hapus'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: isDark
+                    ? const Color(0xFFEF9A9A)
+                    : Colors.red.shade700,
+                side: BorderSide(
+                  color: isDark ? const Color(0xFF5C2D32) : Colors.red.shade200,
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11),
+                ),
               ),
             ),
           ),

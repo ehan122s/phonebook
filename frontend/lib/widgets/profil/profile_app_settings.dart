@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/app_update_service.dart';
+import '../motion_ui.dart';
 
 class ProfileAppSettings extends StatelessWidget {
   final String currentTheme;
@@ -28,8 +29,9 @@ class ProfileAppSettings extends StatelessWidget {
       {'val': 'Gelap', 'title': 'Gelap (Dark)', 'desc': 'Tampilan gelap hemat baterai & nyaman di mata'},
     ];
 
-    showDialog(
+    showMotionDialog(
       context: context,
+      originContext: context,
       builder: (ctx) {
         final dialogDark = Theme.of(ctx).brightness == Brightness.dark;
         return AlertDialog(
@@ -127,8 +129,9 @@ class ProfileAppSettings extends StatelessWidget {
       },
     ];
 
-    showDialog(
+    showMotionDialog(
       context: context,
+      originContext: context,
       builder: (ctx) {
         final dialogDark = Theme.of(ctx).brightness == Brightness.dark;
         final normalizedCurrent = (textScale == 'Normal' || textScale == 'Standar') ? 'Sedang' : textScale;

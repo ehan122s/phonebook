@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../widgets/motion_ui.dart';
 import '../admin_theme.dart';
 import '../services/admin_service.dart';
 
@@ -17,7 +18,7 @@ Future<void> showUserFormSheet(
   onSubmit,
 }) {
   final t = AdminTheme.of(context);
-  return showModalBottomSheet(
+  return showMotionBottomSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/connectivity_service.dart';
 import '../../services/kth_service.dart';
+import '../../widgets/motion_ui.dart';
 import '../profil/profil.dart';
 import 'kth_detail_page.dart';
 import 'kth_form_page.dart';
@@ -274,19 +275,21 @@ class _KthPageState extends State<KthPage> {
                           isDense: true,
                         ),
                       );
-                      final addButton = ElevatedButton.icon(
-                        onPressed: _openCreateKth,
-                        icon: const Icon(Icons.add_rounded, size: 20),
-                        label: const Text('Tambah'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: _primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 14,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                      final addButton = MotionPressable(
+                        child: ElevatedButton.icon(
+                          onPressed: _openCreateKth,
+                          icon: const Icon(Icons.add_rounded, size: 20),
+                          label: const Text('Tambah'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _primary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 14,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
                         ),
                       );
@@ -351,212 +354,248 @@ class _KthPageState extends State<KthPage> {
                     ),
                   ],
                   const SizedBox(height: 14),
-                  if (_isLoading)
-                    const Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  else if (_errorMsg != null)
-                    Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        children: [
-                          Text(
-                            _errorMsg!,
-                            style: const TextStyle(color: Colors.red),
-                          ),
-                          const SizedBox(height: 10),
-                          ElevatedButton(
-                            onPressed: _loadData,
-                            child: const Text('Coba Lagi'),
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (_items.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(28),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: borderCol),
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(
-                            Icons.groups_outlined,
-                            size: 48,
-                            color: _primary.withValues(alpha: 0.6),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            'Belum ada data KTH',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: primaryText,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Tekan tombol "Tambah" untuk mencatat Kelompok Tani Hutan baru dan memindai dokumen legalitasnya.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              color: secondaryText,
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    ..._items.map((kth) {
-                      final statusLeg =
-                          (kth['status_legalitas'] ?? 'belum_lengkap')
-                              .toString();
-                      final isLengkap = statusLeg == 'lengkap';
-                      final docCount =
-                          int.tryParse(
-                            (kth['legalitas_documents_count'] ?? 0).toString(),
-                          ) ??
-                          0;
-                      final isOffline = kth['is_offline'] == true;
-
-                      return Card(
-                        elevation: 0,
-                        color: cardBg,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          side: BorderSide(color: borderCol),
-                        ),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () => _openDetail(kth),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
+                  MotionSearchSwitcher(
+                    child: _isLoading
+                        ? const MotionSkeletonList(
+                            key: ValueKey('kth_loading'),
+                            itemCount: 4,
+                          )
+                        : _errorMsg != null
+                        ? Padding(
+                            key: const ValueKey('kth_error'),
+                            padding: const EdgeInsets.all(20),
                             child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        (kth['nama_kth'] ?? 'KTH').toString(),
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w800,
-                                          color: primaryText,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: isLengkap
-                                            ? Colors.green.withValues(
-                                                alpha: 0.14,
-                                              )
-                                            : Colors.orange.withValues(
-                                                alpha: 0.14,
-                                              ),
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        isLengkap
-                                            ? 'Legalitas Lengkap'
-                                            : 'Belum Lengkap',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: isLengkap
-                                              ? (isDark
-                                                    ? const Color(0xFFA5D6A7)
-                                                    : Colors.green.shade800)
-                                              : (isDark
-                                                    ? const Color(0xFFFFCC80)
-                                                    : Colors.orange.shade800),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                Text(
+                                  _errorMsg!,
+                                  style: const TextStyle(color: Colors.red),
                                 ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    Icon(
-                                      Icons.location_on_outlined,
-                                      size: 16,
-                                      color: secondaryText,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Expanded(
-                                      child: Text(
-                                        _formatLocation(kth),
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: secondaryText,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 14,
-                                  runSpacing: 4,
-                                  children: [
-                                    if ((kth['ketua'] ?? '')
-                                        .toString()
-                                        .trim()
-                                        .isNotEmpty)
-                                      Text(
-                                        'Ketua: ${kth['ketua']}',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: secondaryText,
-                                        ),
-                                      ),
-                                    if (kth['jumlah_anggota'] != null)
-                                      Text(
-                                        'Anggota: ${kth['jumlah_anggota']}',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: secondaryText,
-                                        ),
-                                      ),
-                                    Text(
-                                      'Legalitas: $docCount berkas',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: _primary,
-                                      ),
-                                    ),
-                                    if (isOffline)
-                                      const Text(
-                                        'Draft Offline',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.amber,
-                                        ),
-                                      ),
-                                  ],
+                                const SizedBox(height: 10),
+                                MotionPressable(
+                                  child: ElevatedButton(
+                                    onPressed: _loadData,
+                                    child: const Text('Coba Lagi'),
+                                  ),
                                 ),
                               ],
                             ),
+                          )
+                        : _items.isEmpty
+                        ? Container(
+                            key: ValueKey('kth_empty_${_searchCtrl.text.trim()}'),
+                            padding: const EdgeInsets.all(28),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: borderCol),
+                            ),
+                            child: Column(
+                              children: [
+                                Icon(
+                                  Icons.groups_outlined,
+                                  size: 48,
+                                  color: _primary.withValues(alpha: 0.6),
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Belum ada data KTH',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: primaryText,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Tekan tombol "Tambah" untuk mencatat Kelompok Tani Hutan baru dan memindai dokumen legalitasnya.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    color: secondaryText,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : Column(
+                            key: ValueKey('kth_list_${_searchCtrl.text.trim()}'),
+                            children: _items.asMap().entries.map((entry) {
+                              final idx = entry.key;
+                              final kth = entry.value;
+                              final statusLeg =
+                                  (kth['status_legalitas'] ?? 'belum_lengkap')
+                                      .toString();
+                              final isLengkap = statusLeg == 'lengkap';
+                              final docCount =
+                                  int.tryParse(
+                                    (kth['legalitas_documents_count'] ?? 0)
+                                        .toString(),
+                                  ) ??
+                                  0;
+                              final isOffline = kth['is_offline'] == true;
+                              final itemKey = ValueKey(
+                                'kth_item_${kth['id'] ?? kth['kode_kth'] ?? kth['nama_kth'] ?? idx}',
+                              );
+
+                              return MotionFadeSlideIn(
+                                key: itemKey,
+                                index: idx,
+                                child: MotionPressable(
+                                  child: Card(
+                                    elevation: 0,
+                                    color: cardBg,
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      side: BorderSide(color: borderCol),
+                                    ),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(16),
+                                      onTap: () => _openDetail(kth),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(16),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    (kth['nama_kth'] ?? 'KTH')
+                                                        .toString(),
+                                                    style: TextStyle(
+                                                      fontSize: 16,
+                                                      fontWeight: FontWeight.w800,
+                                                      color: primaryText,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 4,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: isLengkap
+                                                        ? Colors.green
+                                                              .withValues(
+                                                                alpha: 0.14,
+                                                              )
+                                                        : Colors.orange
+                                                              .withValues(
+                                                                alpha: 0.14,
+                                                              ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          999,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    isLengkap
+                                                        ? 'Legalitas Lengkap'
+                                                        : 'Belum Lengkap',
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: isLengkap
+                                                          ? (isDark
+                                                                ? const Color(
+                                                                    0xFFA5D6A7,
+                                                                  )
+                                                                : Colors
+                                                                      .green
+                                                                      .shade800)
+                                                          : (isDark
+                                                                ? const Color(
+                                                                    0xFFFFCC80,
+                                                                  )
+                                                                : Colors
+                                                                      .orange
+                                                                      .shade800),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.location_on_outlined,
+                                                  size: 16,
+                                                  color: secondaryText,
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Expanded(
+                                                  child: Text(
+                                                    _formatLocation(kth),
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      color: secondaryText,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Wrap(
+                                              spacing: 14,
+                                              runSpacing: 4,
+                                              children: [
+                                                if ((kth['ketua'] ?? '')
+                                                    .toString()
+                                                    .trim()
+                                                    .isNotEmpty)
+                                                  Text(
+                                                    'Ketua: ${kth['ketua']}',
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      color: secondaryText,
+                                                    ),
+                                                  ),
+                                                if (kth['jumlah_anggota'] !=
+                                                    null)
+                                                  Text(
+                                                    'Anggota: ${kth['jumlah_anggota']}',
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      color: secondaryText,
+                                                    ),
+                                                  ),
+                                                Text(
+                                                  'Legalitas: $docCount berkas',
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: _primary,
+                                                  ),
+                                                ),
+                                                if (isOffline)
+                                                  const Text(
+                                                    'Draft Offline',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: Colors.amber,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
                           ),
-                        ),
-                      );
-                    }),
+                  ),
                 ],
               ),
             ),

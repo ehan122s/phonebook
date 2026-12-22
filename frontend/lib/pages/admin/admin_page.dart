@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/app_update_service.dart';
+import '../../widgets/motion_ui.dart';
 import '../kth/kth_page.dart';
 import '../laporan/laporan.dart';
 import '../login/login.dart';
@@ -504,8 +505,9 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _confirmDeleteUser(Map<String, String> user) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMotionDialog<bool>(
       context: context,
+      originContext: context,
       builder: (dialogCtx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text(
@@ -571,8 +573,9 @@ class _AdminPageState extends State<AdminPage> {
       'ditolak' => 'Ditolak',
       _ => status,
     };
-    final selected = await showDialog<String>(
+    final selected = await showMotionDialog<String>(
       context: context,
+      originContext: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('Verifikasi Status Laporan'),
         children: statuses
@@ -602,8 +605,9 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _handleLogout() async {
-    final confirm = await showDialog<bool>(
+    final confirm = await showMotionDialog<bool>(
       context: context,
+      originContext: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text(

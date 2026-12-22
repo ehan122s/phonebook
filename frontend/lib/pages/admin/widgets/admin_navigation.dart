@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../services/app_settings_service.dart';
+import '../../../widgets/motion_ui.dart';
 import '../admin_theme.dart';
 
 class AdminSidebar extends StatelessWidget {
@@ -141,20 +142,24 @@ class AdminSidebar extends StatelessWidget {
 
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () {
-                        onSelectMenu(index);
-                        if (isDrawer) Navigator.pop(context);
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
+                  child: MotionPressable(
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          onSelectMenu(index);
+                          if (isDrawer) Navigator.pop(context);
+                        },
+                        child: AnimatedContainer(
+                          duration: MotionSpec.reduceMotion(context)
+                              ? Duration.zero
+                              : MotionSpec.fast,
+                          curve: MotionSpec.easeOut,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                         decoration: BoxDecoration(
                           color: isSelected
                               ? (t.isDark
@@ -215,14 +220,16 @@ class AdminSidebar extends StatelessWidget {
                       ),
                     ),
                   ),
+                  ),
                 );
               },
             ),
           ),
           const SizedBox(height: 8),
-          InkWell(
-            onTap: onLogout,
-            borderRadius: BorderRadius.circular(12),
+          MotionPressable(
+            child: InkWell(
+              onTap: onLogout,
+              borderRadius: BorderRadius.circular(12),
             child: Container(
               height: 42,
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -259,6 +266,7 @@ class AdminSidebar extends StatelessWidget {
                 ],
               ),
             ),
+          ),
           ),
         ],
       ),

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../constants/employee_constants.dart';
 import '../../services/app_settings_service.dart';
+import '../../widgets/motion_ui.dart';
+import 'bug_report_page.dart';
 
 
 class SettingsPage extends StatefulWidget {
@@ -61,8 +63,9 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _confirmLogout() {
-    showDialog(
+    showMotionDialog(
       context: context,
+      originContext: context,
       builder: (ctx) {
         final isDark = Theme.of(ctx).brightness == Brightness.dark;
         return AlertDialog(
@@ -331,6 +334,20 @@ class _SettingsPageState extends State<SettingsPage> {
               isDark: isDark,
               title: 'Bantuan & Informasi',
               children: [
+                _buildSettingTile(
+                  isDark: isDark,
+                  icon: Icons.bug_report_outlined,
+                  title: 'Laporkan Bug',
+                  subtitle: 'Laporkan masalah kepada developer aplikasi',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const BugReportPage(),
+                      ),
+                    );
+                  },
+                ),
+                Divider(height: 1, indent: 72, color: dividerCol),
                 _buildSettingTile(
                   isDark: isDark,
                   icon: Icons.support_agent_rounded,

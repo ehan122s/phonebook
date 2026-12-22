@@ -14,7 +14,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -29,6 +28,7 @@ import 'services/notification_service.dart';
 import 'pages/admin/admin_page.dart';
 import 'pages/home/home.dart';
 import 'pages/login/login.dart';
+import 'widgets/motion_ui.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -204,8 +204,6 @@ class PhonebookApp extends StatelessWidget {
 class _SmoothCihuyPageTransitionBuilder extends PageTransitionsBuilder {
   const _SmoothCihuyPageTransitionBuilder();
 
-  static const Cubic _easing = Cubic(0.22, 1.0, 0.36, 1.0);
-
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -214,48 +212,41 @@ class _SmoothCihuyPageTransitionBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    if (MotionSpec.reduceMotion(context)) {
+      return child;
+    }
+
     final curvedIn = CurvedAnimation(
       parent: animation,
-      curve: _easing,
-      reverseCurve: Curves.easeInCubic,
+      curve: MotionSpec.easeOut,
+      reverseCurve: MotionSpec.easeIn,
     );
 
     final curvedSecondary = CurvedAnimation(
       parent: secondaryAnimation,
-      curve: _easing,
-      reverseCurve: Curves.easeInCubic,
+      curve: MotionSpec.easeOut,
+      reverseCurve: MotionSpec.easeIn,
     );
 
-    return AnimatedBuilder(
-      animation: Listenable.merge([curvedIn, curvedSecondary]),
-      builder: (context, _) {
-        final double inVal = curvedIn.value.clamp(0.0, 1.0);
-        final double secVal = curvedSecondary.value.clamp(0.0, 1.0);
+    final enterSlide = Tween<Offset>(
+      begin: const Offset(0.035, 0.0),
+      end: Offset.zero,
+    ).animate(curvedIn);
 
-        final double opacity = (inVal * (1.0 - (secVal * 0.12))).clamp(0.0, 1.0);
-        final double scale =
-            (0.98 + (0.02 * inVal)) * (1.0 - (0.015 * secVal));
-        final double blurSigma = ((1.0 - inVal) * 3.0).clamp(0.0, 3.0);
+    final exitSlide = Tween<Offset>(
+      begin: Offset.zero,
+      end: const Offset(-0.02, 0.0),
+    ).animate(curvedSecondary);
 
-        Widget result = child;
-        if (blurSigma > 0.08 && inVal < 0.98) {
-          result = ImageFiltered(
-            imageFilter: ImageFilter.blur(
-              sigmaX: blurSigma,
-              sigmaY: blurSigma,
-            ),
-            child: result,
-          );
-        }
-
-        return FadeTransition(
-          opacity: AlwaysStoppedAnimation<double>(opacity),
-          child: ScaleTransition(
-            scale: AlwaysStoppedAnimation<double>(scale),
-            child: result,
-          ),
-        );
-      },
+    return SlideTransition(
+      position: exitSlide,
+      child: FadeTransition(
+        opacity: curvedIn,
+        child: SlideTransition(
+          position: enterSlide,
+          child: child,
+        ),
+      ),
     );
   }
 }

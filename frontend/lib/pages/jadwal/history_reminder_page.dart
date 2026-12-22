@@ -16,6 +16,7 @@ import '../../constants/jadwal_constants.dart';
 import '../../services/jadwal_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/whatsapp_reminder_service.dart';
+import '../../widgets/motion_ui.dart';
 
 class HistoryReminderPage extends StatefulWidget {
   final VoidCallback? onBack;
@@ -236,8 +237,12 @@ class _HistoryReminderPageState extends State<HistoryReminderPage> {
 
                   Expanded(
                     child: _isLoading
-                        ? const Center(
-                            child: CircularProgressIndicator(color: green),
+                        ? const SingleChildScrollView(
+                            padding: EdgeInsets.all(16),
+                            child: MotionSkeletonList(
+                              itemCount: 4,
+                              compact: true,
+                            ),
                           )
                         : items.isEmpty
                             ? Center(

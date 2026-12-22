@@ -9,6 +9,7 @@ import '../../constants/jadwal_constants.dart';
 import '../../services/jadwal_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/whatsapp_reminder_service.dart';
+import '../../widgets/motion_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../notifikasi/notifikasi_page.dart';
 import '../profil/profil.dart';
@@ -388,7 +389,7 @@ class _JadwalPageState extends State<JadwalPage> {
 
     final formKey = GlobalKey<FormState>();
 
-    final result = await showModalBottomSheet<bool>(
+    final result = await showMotionBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1148,7 +1149,7 @@ class _JadwalPageState extends State<JadwalPage> {
     final isCompleted = item['isCompleted'] == true;
     bool isSendingWa = false;
 
-    await showModalBottomSheet<void>(
+    await showMotionBottomSheet<void>(
       context: context,
       showDragHandle: true,
       backgroundColor: Theme.of(context).cardColor,
@@ -1366,8 +1367,9 @@ class _JadwalPageState extends State<JadwalPage> {
                         child: OutlinedButton.icon(
                           onPressed: () async {
                             Navigator.pop(bottomSheetContext);
-                            final confirm = await showDialog<bool>(
+                            final confirm = await showMotionDialog<bool>(
                               context: context,
+                              originContext: context,
                               builder: (ctx) => AlertDialog(
                                 backgroundColor: Theme.of(context).cardColor,
                                 title: Text(
@@ -2152,75 +2154,86 @@ class _JadwalPageState extends State<JadwalPage> {
                     const SizedBox(height: 12),
 
                     if (isLoading)
-                      const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(24.0),
-                          child: CircularProgressIndicator(color: green),
-                        ),
-                      )
-                    else if (filteredSchedules.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(26),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: cardBorder),
-                        ),
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.event_note_outlined,
-                              size: 42,
-                              color: isDark
-                                  ? const Color(0xFF81C784)
-                                  : Colors.grey,
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              showAllHistory
-                                  ? 'Belum ada jadwal kegiatan tersimpan.\nTekan tombol "Tambah Jadwal" di atas untuk membuat jadwal baru.'
-                                  : 'Belum ada jadwal pada tanggal ${formatDate(selectedDate)}',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: subColor, height: 1.45),
-                            ),
-                          ],
-                        ),
-                      )
+                      const MotionSkeletonList(itemCount: 4, compact: true)
                     else
-                      ...filteredSchedules.map(
-                        (item) {
-                          final itemDate = _getItemDate(item);
-                          final title =
-                              (item['title'] ?? item['judul'] ?? '').toString();
-                          final time = JadwalService.formatTimeString(
-                            (item['time'] ?? item['waktu'] ?? '08:00')
-                                .toString(),
-                          );
-                          final reminderMinutes = int.tryParse(
-                                (item['reminderMinutes'] ?? 30).toString(),
-                              ) ??
-                              30;
-                          final reminderClock =
-                              JadwalDateUtils.calculateReminderTimeStr(
-                            time,
-                            reminderMinutes,
-                          );
-                          final location =
-                              (item['location'] ?? item['lokasi'] ?? '')
-                                  .toString();
-                          final category =
-                              (item['kategori'] ?? 'Penyuluhan').toString();
-                          final isCompleted = item['isCompleted'] == true;
+                      MotionSearchSwitcher(
+                        child: filteredSchedules.isEmpty
+                            ? Container(
+                                key: ValueKey(
+                                  'jadwal_empty_${searchController.text.trim()}_$showAllHistory',
+                                ),
+                                padding: const EdgeInsets.all(26),
+                                decoration: BoxDecoration(
+                                  color: cardBg,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: cardBorder),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.event_note_outlined,
+                                      size: 42,
+                                      color: isDark
+                                          ? const Color(0xFF81C784)
+                                          : Colors.grey,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      showAllHistory
+                                          ? 'Belum ada jadwal kegiatan tersimpan.\nTekan tombol "Tambah Jadwal" di atas untuk membuat jadwal baru.'
+                                          : 'Belum ada jadwal pada tanggal ${formatDate(selectedDate)}',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: subColor, height: 1.45),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : Column(
+                                key: ValueKey(
+                                  'jadwal_list_${searchController.text.trim()}_$showAllHistory',
+                                ),
+                                children: filteredSchedules.asMap().entries.map((entry) {
+                                  final idx = entry.key;
+                                  final item = entry.value;
+                                  final itemDate = _getItemDate(item);
+                                  final title =
+                                      (item['title'] ?? item['judul'] ?? '').toString();
+                                  final time = JadwalService.formatTimeString(
+                                    (item['time'] ?? item['waktu'] ?? '08:00')
+                                        .toString(),
+                                  );
+                                  final reminderMinutes = int.tryParse(
+                                        (item['reminderMinutes'] ?? 30).toString(),
+                                      ) ??
+                                      30;
+                                  final reminderClock =
+                                      JadwalDateUtils.calculateReminderTimeStr(
+                                    time,
+                                    reminderMinutes,
+                                  );
+                                  final location =
+                                      (item['location'] ?? item['lokasi'] ?? '')
+                                          .toString();
+                                  final category =
+                                      (item['kategori'] ?? 'Penyuluhan').toString();
+                                  final isCompleted = item['isCompleted'] == true;
+                                  final itemKey = ValueKey(
+                                    'jadwal_card_${item['id'] ?? title}_$idx',
+                                  );
 
-                          return Card(
-                            color: cardBg,
-                            elevation: 0,
-                            margin: const EdgeInsets.only(bottom: 10),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              side: BorderSide(color: cardBorder),
-                            ),
-                            child: ListTile(
+                                  return MotionFadeSlideIn(
+                                    key: itemKey,
+                                    index: idx,
+                                    child: MotionPressable(
+                                      child: Card(
+                                        color: cardBg,
+                                        elevation: 0,
+                                        margin: const EdgeInsets.only(bottom: 10),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(16),
+                                          side: BorderSide(color: cardBorder),
+                                        ),
+                                        child: ListTile(
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 14,
                                 vertical: 6,
@@ -2364,9 +2377,12 @@ class _JadwalPageState extends State<JadwalPage> {
                                 ],
                               ),
                             ),
-                          );
-                        },
+                          ),
+                          ),
+                        );
+                      }).toList(),
                       ),
+                    ),
                   ],
                 ),
               ),
