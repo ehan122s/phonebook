@@ -10,6 +10,7 @@ use App\Services\ImageKitService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
 class BugReportController extends Controller
@@ -190,7 +191,7 @@ class BugReportController extends Controller
         $initialStatus = 'PENDING';
 
         // Simpan terlebih dahulu ke Database sebelum dikirim ke Discord
-        $bugReport = BugReport::create([
+        $payload = [
             'ticket_code' => $ticketCode,
             'ticket_number' => $ticketCode,
             'user_id' => $user ? $user->id : null,
@@ -199,32 +200,38 @@ class BugReportController extends Controller
             'reporter_phone' => $userPhone,
             'whatsapp' => $userPhone,
             'category' => $category,
-            'feature_page' => $featurePage,
             'priority' => $priority,
             'title' => $title,
             'description' => $description,
-            'steps_to_reproduce' => $stepsToReproduce,
             'app_version' => $appVersion,
-            'platform' => $platform,
             'device_info' => $deviceInfo,
-            'screenshot_url' => $screenshotUrl,
-            'screenshot_path' => $screenshotPath,
             'discord_sent' => false,
             'status' => $initialStatus,
-        ]);
+        ];
 
-        BugReportHistory::create([
-            'bug_report_id' => $bugReport->id,
-            'from_status' => null,
-            'to_status' => $initialStatus,
-            'action' => 'created',
-            'reason' => 'Laporan bug dikirim oleh pengguna.',
-            'developer_id' => null,
-            'developer_name' => $userName,
-            'created_at' => Carbon::now('Asia/Jakarta'),
-        ]);
+        if (Schema::hasColumn('bug_reports', 'feature_page')) {
+            $payload['feature_page'] = $featurePage;
+            $payload['steps_to_reproduce'] = $stepsToReproduce;
+            $payload['platform'] = $platform;
+            $payload['screenshot_url'] = $screenshotUrl;
+            $payload['screenshot_path'] = $screenshotPath;
+        }
 
-        $bugReport->load('histories');
+        $bugReport = BugReport::create($payload);
+
+        if (Schema::hasTable('bug_report_history')) {
+            BugReportHistory::create([
+                'bug_report_id' => $bugReport->id,
+                'from_status' => null,
+                'to_status' => $initialStatus,
+                'action' => 'created',
+                'reason' => 'Laporan bug dikirim oleh pengguna.',
+                'developer_id' => null,
+                'developer_name' => $userName,
+                'created_at' => Carbon::now('Asia/Jakarta'),
+            ]);
+            $bugReport->load('histories');
+        }
 
         Log::info("BugReport [DATABASE]: Tiket baru tersimpan di PostgreSQL Supabase dengan ID={$bugReport->id}, Kode={$bugReport->ticket_code}");
 
@@ -254,7 +261,7 @@ class BugReportController extends Controller
                 'screenshot_url' => $bugReport->screenshot_url,
                 'discord_sent' => $bugReport->discord_sent,
                 'discord_error' => $bugReport->discord_error,
-                'histories' => $bugReport->histories,
+                'histories' => $bugReport->relationLoaded('histories') ? $bugReport->histories : [],
                 'created_at' => $bugReport->created_at?->toIso8601String(),
             ],
         ], 201);
@@ -313,7 +320,10 @@ class BugReportController extends Controller
     {
         $user = $request->user() ?: auth('sanctum')->user();
 
-        $query = BugReport::query()->with('histories')->latest();
+        $query = BugReport::query()->latest();
+        if (Schema::hasTable('bug_report_history')) {
+            $query->with('histories');
+        }
 
         if (!$this->isAdmin($user)) {
             $query->where(function ($q) use ($user) {
@@ -365,7 +375,9 @@ class BugReportController extends Controller
             return $denied;
         }
 
-        $ticket->load('histories');
+        if (Schema::hasTable('bug_report_history')) {
+            $ticket->load('histories');
+        }
 
         return response()->json([
             'success' => true,

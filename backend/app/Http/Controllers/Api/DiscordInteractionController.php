@@ -13,6 +13,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class DiscordInteractionController extends Controller
 {
@@ -535,18 +536,21 @@ class DiscordInteractionController extends Controller
             if ($devId !== '') {
                 $ticket->developer_id = $devId;
             }
-            if ($cleanReason !== '') {
+            $hasExtendedCols = Schema::hasColumn('bug_reports', 'developer_reason');
+            if ($cleanReason !== '' && $hasExtendedCols) {
                 $ticket->developer_reason = $cleanReason;
             }
 
             if ($action === 'acc') {
                 $ticket->approved_at = $now;
                 $ticket->accepted_at = $now;
-            } elseif ($action === 'progress') {
+            } elseif ($action === 'progress' && $hasExtendedCols) {
                 $ticket->in_progress_at = $now;
             } elseif ($action === 'tolak') {
                 $ticket->rejection_reason = $cleanReason ?: 'Laporan ditolak oleh developer.';
-                $ticket->rejected_at = $now;
+                if ($hasExtendedCols) {
+                    $ticket->rejected_at = $now;
+                }
             } elseif ($action === 'selesai') {
                 $ticket->resolution_reason = $cleanReason ?: 'Bug berhasil diperbaiki.';
                 $ticket->resolved_at = $now;
@@ -554,20 +558,22 @@ class DiscordInteractionController extends Controller
 
             $ticket->save();
 
-            BugReportHistory::create([
-                'bug_report_id' => $ticket->id,
-                'from_status' => $prevStatus,
-                'to_status' => $newStatus,
-                'action' => $action,
-                'reason' => $cleanReason !== '' ? $cleanReason : $ticket->developer_reason,
-                'developer_id' => $devId !== '' ? $devId : ($ticket->developer_id ?: null),
-                'developer_name' => $devTag,
-                'created_at' => $now,
-            ]);
+            if (Schema::hasTable('bug_report_history')) {
+                BugReportHistory::create([
+                    'bug_report_id' => $ticket->id,
+                    'from_status' => $prevStatus,
+                    'to_status' => $newStatus,
+                    'action' => $action,
+                    'reason' => $cleanReason !== '' ? $cleanReason : ($ticket->developer_reason ?? null),
+                    'developer_id' => $devId !== '' ? $devId : ($ticket->developer_id ?: null),
+                    'developer_name' => $devTag,
+                    'created_at' => $now,
+                ]);
+                $ticket->load('histories');
+            }
 
             Log::info("BugReport [AUDIT]: Tiket #{$ticket->ticket_code} diubah {$prevStatus} -> {$newStatus} oleh {$devTag}");
 
-            $ticket->load('histories');
             return ['ticket' => $ticket];
         });
 
