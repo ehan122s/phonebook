@@ -414,11 +414,6 @@ Future<T?> showMotionBottomSheet<T>({
   RouteSettings? routeSettings,
 }) {
   final reduce = MotionSpec.reduceMotion(context);
-  final controller = AnimationController(
-    vsync: Navigator.of(context, rootNavigator: useRootNavigator),
-    duration: reduce ? Duration.zero : MotionSpec.standard,
-    reverseDuration: reduce ? Duration.zero : MotionSpec.closeFast,
-  );
 
   return showModalBottomSheet<T>(
     context: context,
@@ -436,8 +431,15 @@ Future<T?> showMotionBottomSheet<T>({
     showDragHandle: showDragHandle,
     useSafeArea: useSafeArea,
     routeSettings: routeSettings,
-    transitionAnimationController: controller,
-  ).whenComplete(controller.dispose);
+    sheetAnimationStyle: reduce
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: MotionSpec.standard,
+            reverseDuration: MotionSpec.closeFast,
+            curve: MotionSpec.easeOut,
+            reverseCurve: MotionSpec.easeIn,
+          ),
+  );
 }
 
 // =============================================================================
